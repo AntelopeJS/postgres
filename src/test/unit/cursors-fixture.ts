@@ -279,12 +279,25 @@ export async function WhenHeld(log: Recording): Promise<() => void> {
   throw new Error(NEVER_HELD);
 }
 
-/** Fills the endings map past its bound, which forgets everything that ended before this call. */
+/**
+ * Fills the endings map past its bound, which forgets everything that ended before this call.
+ *
+ * The filler reads are issued in one turn, through one configuration set, and awaited together.
+ * Each `reqId` has its own chain, so every filler still ends after everything this call has to
+ * push out, and the endings it records are the same ones a read at a time would record. Issued
+ * one at a time through {@link Read}, under `pnpm test` the 1024 reads set and restored the live
+ * adapter's options around each one, and every `SetOptions` builds a `pg` client per `ssl` source
+ * to vet it: that was nine tenths of the spec's time, and on the Stress tier's starved CPU it took
+ * the spec past mocha's 2000 ms with nothing about the registry being slow.
+ */
 export async function OverflowEndings(): Promise<void> {
   const filler = Recorder();
-  for (let index = 0; index < REMEMBERED_ENDINGS; index += 1) {
-    await Read(NextReqId(), Requesting(filler, [Rows()]));
-  }
+  const reads = WithOptions(OPTIONS, () =>
+    Array.from({ length: REMEMBERED_ENDINGS }, () =>
+      ReadCursorBatch(NextReqId(), Requesting(filler, [Rows()])),
+    ),
+  );
+  await Promise.all(reads);
 }
 
 export interface TimerLog {
