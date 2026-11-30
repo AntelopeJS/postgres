@@ -205,18 +205,11 @@ function Fenced(relation: Relation): Relation {
  * {@link AbsentValue} beside it carry through; `aggregated` does not, since the wrapping relation
  * is not itself an aggregate, and the remaining clauses — {@link Relation.joins} among them — are
  * already expressed in the rendered text.
- *
- * A projection is computed once per row at run time too: its subselect is fenced with
- * {@link FENCE_OFFSET} unless a bound already fences it. Without the fence the planner pulls the
- * subselect up and substitutes the projected expression into every reference to its output, and
- * these wraps chain, so a stage reading the value N times evaluates the whole prior chain N times
- * per level. A row-mode wrap stays unfenced, since its select list is plain columns and pulling it
- * up is what lets a later filter reach an index.
  */
 export function Nested(relation: Relation, context: DecodingContext): Relation {
-  const projection = relation.projection;
-  const from = `(${Render(projection ? Fenced(relation) : relation)})`;
+  const from = `(${Render(relation)})`;
   const alias = context.nextAlias();
+  const projection = relation.projection;
   const wrapped = projection
     ? ValueRelation(from, alias, projection.type)
     : TableRelation(from, alias, RequireOrigin(relation), "output");
@@ -272,6 +265,14 @@ const FLAG_PREDICATES: Record<RelationFlag, RelationPredicate> = {
  *
  * What a wrap preserves and what it drops is stated on {@link Nested}, which is also the door a
  * relation becoming a FROM item of another relation takes directly.
+ *
+ * A wrapped projection is fenced with {@link FENCE_OFFSET} unless a bound already fences it, so it
+ * is computed once per row. Without the fence the planner pulls the subselect up and substitutes
+ * the projected expression into every reference to its output, and these wraps chain, so a stage
+ * reading the value N times evaluates the whole prior chain N times per level. A row-mode wrap
+ * stays unfenced, since its select list is plain columns and pulling it up is what lets a later
+ * filter reach an index. A joined relation is not fenced either: the join reads its output in the
+ * condition, where a pulled-up subselect lets an index serve each probe.
  */
 export function Prepare(
   relation: Relation,
@@ -279,7 +280,10 @@ export function Prepare(
   context: DecodingContext,
 ): Relation {
   const blocked = blockedBy.some((flag) => FLAG_PREDICATES[flag](relation));
-  return blocked ? Nested(relation, context) : relation;
+  if (!blocked) {
+    return relation;
+  }
+  return Nested(relation.projection ? Fenced(relation) : relation, context);
 }
 
 /** Whether any of the named flags is raised on the relation. */

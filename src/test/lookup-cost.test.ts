@@ -12,7 +12,10 @@ import { BuildRoot } from "../implementations/database/selection";
 import { DecodingContext } from "../implementations/database/context";
 import { CompileSubquery } from "../implementations/database/subquery";
 import { CompileExpression } from "../implementations/database/expression";
-import { SchemaName } from "../implementations/database/identifier";
+import {
+  QualifiedName,
+  SchemaName,
+} from "../implementations/database/identifier";
 import {
   ApplyStages,
   CompileRelation,
@@ -145,7 +148,7 @@ async function PlanCost<T>(stream: Stream<T>): Promise<number> {
 
 async function JitThreshold(): Promise<number> {
   const result = await Query<{ cost: string }>(
-    "SELECT current_setting('jit_above_cost') AS cost",
+    "SELECT boot_val AS cost FROM pg_settings WHERE name = 'jit_above_cost'",
   );
   return Number(result.rows[0].cost);
 }
@@ -158,8 +161,12 @@ async function SeedTables(): Promise<void> {
   await WaitForIndexes(SCHEMA_ID);
   await schema.createInstance(INSTANCE).run();
   await Table("team").insert(MEMBERS).run();
-  await Table("projects").insert(PROJECTS).run();
-  await Query(`ANALYZE`);
+  await Table("projects")
+    .insert([...PROJECTS].reverse())
+    .run();
+  for (const table of ["team", "projects"]) {
+    await Query(`ANALYZE ${QualifiedName(SchemaName(SCHEMA_ID), table)}`);
+  }
 }
 
 describe("a multiple-relation lookup restored to its key order", () => {
@@ -171,7 +178,9 @@ describe("a multiple-relation lookup restored to its key order", () => {
 
   it("puts the looked-up rows back in key order, with null for a missing key", async () => {
     const rows = await ProjectsWithCrew().run();
-    expect(rows).to.have.length(PROJECT_COUNT);
+    expect(rows.map((row) => row._id)).to.deep.equal(
+      PROJECTS.map((project) => project._id),
+    );
     expect(rows[0].lead?._id).to.equal(MemberId(0));
     expect(rows[0].crew.map((member) => member?.name)).to.deep.equal([
       MEMBERS[3].name,
