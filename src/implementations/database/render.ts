@@ -178,6 +178,14 @@ export function Render(relation: Relation): string {
   return clauses.filter((clause) => clause !== undefined).join(" ");
 }
 
+/** The bound that skips no row and keeps the planner from pulling a subselect up into its parent. */
+export const FENCE_OFFSET = RowBound("0");
+
+function Fenced(relation: Relation): Relation {
+  const bounded = relation.limit !== undefined || relation.offset !== undefined;
+  return bounded ? relation : { ...relation, offset: FENCE_OFFSET };
+}
+
 /**
  * Renders the relation into a subselect and starts a fresh one over it, addressing its output at a
  * new alias.
@@ -197,11 +205,18 @@ export function Render(relation: Relation): string {
  * {@link AbsentValue} beside it carry through; `aggregated` does not, since the wrapping relation
  * is not itself an aggregate, and the remaining clauses — {@link Relation.joins} among them — are
  * already expressed in the rendered text.
+ *
+ * A projection is computed once per row at run time too: its subselect is fenced with
+ * {@link FENCE_OFFSET} unless a bound already fences it. Without the fence the planner pulls the
+ * subselect up and substitutes the projected expression into every reference to its output, and
+ * these wraps chain, so a stage reading the value N times evaluates the whole prior chain N times
+ * per level. A row-mode wrap stays unfenced, since its select list is plain columns and pulling it
+ * up is what lets a later filter reach an index.
  */
 export function Nested(relation: Relation, context: DecodingContext): Relation {
-  const from = `(${Render(relation)})`;
-  const alias = context.nextAlias();
   const projection = relation.projection;
+  const from = `(${Render(projection ? Fenced(relation) : relation)})`;
+  const alias = context.nextAlias();
   const wrapped = projection
     ? ValueRelation(from, alias, projection.type)
     : TableRelation(from, alias, RequireOrigin(relation), "output");

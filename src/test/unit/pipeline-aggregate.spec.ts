@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
 
-import { Render } from "../../implementations/database/render";
+import { FENCE_OFFSET, Render } from "../../implementations/database/render";
 import { FLOAT, TEXT, TIMESTAMP } from "../../implementations/database/types";
 import {
   Apply,
@@ -148,7 +148,8 @@ describe("the min and max stages", () => {
     );
     expect(Render(relation)).to.equal(
       `SELECT (min("t1"."value")) AS "value"` +
-        ` FROM (SELECT "t0"."name" AS "value" ${FROM_TABLE}) AS "t1"`,
+        ` FROM (SELECT "t0"."name" AS "value" ${FROM_TABLE}` +
+        ` OFFSET ${FENCE_OFFSET}) AS "t1"`,
     );
     expect(relation.projection?.type).to.deep.equal(TEXT);
   });
@@ -225,7 +226,7 @@ describe("what every aggregate does to the relation", () => {
     expect(Render(relation)).to.equal(
       `SELECT COALESCE("t1"."value", ($1::double precision)) AS "value"` +
         ` FROM (SELECT ((count(*))::double precision) AS "value"` +
-        ` ${FROM_TABLE}) AS "t1"`,
+        ` ${FROM_TABLE} OFFSET ${FENCE_OFFSET}) AS "t1"`,
     );
     expect(relation.single).to.equal(true);
   });
