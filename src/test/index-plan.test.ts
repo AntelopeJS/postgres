@@ -1,0 +1,123 @@
+import { expect } from "chai";
+import {
+  Schema,
+  type SchemaDefinition,
+} from "@antelopejs/interface-database/schema";
+
+import { AcquireClient, Query } from "../connection";
+import { Render } from "../implementations/database/render";
+import type { QueryStage } from "../implementations/database/utils";
+import { QuoteIdentifier } from "../implementations/database/sql";
+import { BuildRoot } from "../implementations/database/selection";
+import { DecodingContext } from "../implementations/database/context";
+import { CompileSubquery } from "../implementations/database/subquery";
+import { CompileExpression } from "../implementations/database/expression";
+import {
+  QualifiedName,
+  SchemaName,
+} from "../implementations/database/identifier";
+import {
+  ApplyStages,
+  CompileRelation,
+} from "../implementations/database/pipeline";
+import { WaitForIndexes } from "../implementations/database/schema";
+
+interface Person {
+  _id: string;
+  name: string;
+}
+
+interface Tables {
+  people: Person;
+}
+
+interface PlanNode {
+  "Node Type": string;
+  Plans?: PlanNode[];
+}
+
+interface ExplainRow {
+  "QUERY PLAN": [{ Plan: PlanNode }];
+}
+
+const SCHEMA_ID = "index_plan";
+const INSTANCE = "one";
+const ROW_COUNT = 20000;
+const DISTINCT_NAMES = 50;
+
+const DEFINITION: SchemaDefinition = {
+  people: { fields: { name: "string" }, indexes: { name: {} } },
+};
+
+let schema: Schema<Tables>;
+
+function People() {
+  return schema.instance(INSTANCE).table("people");
+}
+
+function NodeTypes(node: PlanNode): string[] {
+  return [node["Node Type"], ...(node.Plans ?? []).flatMap(NodeTypes)];
+}
+
+async function PlanNodes(stream: { build(): QueryStage[] }): Promise<string[]> {
+  const context = new DecodingContext({
+    expression: CompileExpression,
+    subquery: CompileSubquery,
+    relation: CompileRelation,
+  });
+  const root = BuildRoot(stream.build(), context);
+  const relation = ApplyStages(root.relation, root.rest, context);
+  const client = await AcquireClient();
+  try {
+    const plan = await client.query<ExplainRow>(
+      `EXPLAIN (FORMAT JSON) ${Render(relation)}`,
+      context.params.all(),
+    );
+    return NodeTypes(plan.rows[0]["QUERY PLAN"][0].Plan);
+  } finally {
+    client.release();
+  }
+}
+
+async function SeedPeople(): Promise<void> {
+  await Query(
+    `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(SCHEMA_ID))} CASCADE`,
+  );
+  schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
+  await WaitForIndexes(SCHEMA_ID);
+  await schema.createInstance(INSTANCE).run();
+  const rows = Array.from({ length: ROW_COUNT }, (_, n) => ({
+    _id: `person-${n}`,
+    name: `name-${String(n % DISTINCT_NAMES).padStart(3, "0")}`,
+  }));
+  await People().insert(rows).run();
+  await Query(`ANALYZE ${QualifiedName(SchemaName(SCHEMA_ID), "people")}`);
+}
+
+describe("an aggregate over a mapped indexed column", () => {
+  before(SeedPeople);
+
+  after(async () => {
+    await schema.destroyInstance(INSTANCE).run();
+  });
+
+  it("reads the minimum through the index, not by scanning every row", async () => {
+    const nodes = await PlanNodes(
+      People()
+        .map((doc) => doc.key("name"))
+        .min(),
+    );
+    expect(nodes).to.include("Limit");
+    expect(nodes).to.not.include("Seq Scan");
+  });
+
+  it("reads the maximum through the index, not by scanning every row", async () => {
+    const nodes = await PlanNodes(
+      People()
+        .map((doc) => doc.key("name"))
+        .max(),
+    );
+    expect(nodes).to.include("Limit");
+    expect(nodes).to.not.include("Seq Scan");
+  });
+});
