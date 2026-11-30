@@ -25,7 +25,7 @@ const AGE_FROM_JSON =
 
 const FENCE = ` OFFSET ${FENCE_OFFSET}`;
 
-const MAPPED_AGE = `(SELECT "t0"."age" AS "value" ${FROM_TABLE}${FENCE})`;
+const MAPPED_AGE = `(SELECT "t0"."age" AS "value" ${FROM_TABLE})`;
 
 describe("the key stage", () => {
   it("resolves a literal name to its own declared column", () => {
@@ -71,8 +71,19 @@ describe("the key stage", () => {
     const { relation } = Apply(Root().key("meta").key("owner"));
     expect(relation.alias).to.equal("t1");
     expect(relation.from).to.equal(
-      `(SELECT "t0"."meta" AS "value" ${FROM_TABLE}${FENCE})`,
+      `(SELECT "t0"."meta" AS "value" ${FROM_TABLE})`,
     );
+  });
+
+  it("fences a computed projection it wraps, so it is evaluated once per row", () => {
+    const { relation } = Apply(
+      Root()
+        .key("meta")
+        .cast<{ owner: { name: string } }>()
+        .key("owner")
+        .key("name"),
+    );
+    expect(relation.from.endsWith(`${FENCE})`)).to.equal(true);
   });
 
   it("drops the origin, so a later write has nothing to target", () => {
@@ -248,7 +259,7 @@ describe("the without stage", () => {
       `SELECT (SELECT "t2"."kept" - array['age']::text[]` +
         ` FROM (SELECT to_jsonb("t1"."value") AS "kept") AS "t2"` +
         ` WHERE jsonb_typeof("t2"."kept") IN ('object', 'array'))` +
-        ` AS "value" FROM (SELECT "t0"."name" AS "value" ${FROM_TABLE}${FENCE}) AS "t1"`,
+        ` AS "value" FROM (SELECT "t0"."name" AS "value" ${FROM_TABLE}) AS "t1"`,
     );
   });
 

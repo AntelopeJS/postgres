@@ -148,8 +148,7 @@ describe("the min and max stages", () => {
     );
     expect(Render(relation)).to.equal(
       `SELECT (min("t1"."value")) AS "value"` +
-        ` FROM (SELECT "t0"."name" AS "value" ${FROM_TABLE}` +
-        ` OFFSET ${FENCE_OFFSET}) AS "t1"`,
+        ` FROM (SELECT "t0"."name" AS "value" ${FROM_TABLE}) AS "t1"`,
     );
     expect(relation.projection?.type).to.deep.equal(TEXT);
   });

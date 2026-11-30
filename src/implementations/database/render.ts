@@ -181,9 +181,14 @@ export function Render(relation: Relation): string {
 /** The bound that skips no row and keeps the planner from pulling a subselect up into its parent. */
 export const FENCE_OFFSET = RowBound("0");
 
+const BARE_COLUMN = /^"(?:[^"]|"")+"\."(?:[^"]|"")+"$/;
+
 function Fenced(relation: Relation): Relation {
   const bounded = relation.limit !== undefined || relation.offset !== undefined;
-  return bounded ? relation : { ...relation, offset: FENCE_OFFSET };
+  const bare =
+    relation.projection !== undefined &&
+    BARE_COLUMN.test(relation.projection.sql);
+  return bounded || bare ? relation : { ...relation, offset: FENCE_OFFSET };
 }
 
 /**
@@ -266,8 +271,9 @@ const FLAG_PREDICATES: Record<RelationFlag, RelationPredicate> = {
  * What a wrap preserves and what it drops is stated on {@link Nested}, which is also the door a
  * relation becoming a FROM item of another relation takes directly.
  *
- * A wrapped projection is fenced with {@link FENCE_OFFSET} unless a bound already fences it, so it
- * is computed once per row. Without the fence the planner pulls the subselect up and substitutes
+ * A wrapped projection is fenced with {@link FENCE_OFFSET} unless a bound already fences it or it is
+ * a bare column reference, so a computed value is evaluated once per row. A bare column costs
+ * nothing to repeat, and pulling its subselect up is what lets min, max and distinct read an index. Without the fence the planner pulls the subselect up and substitutes
  * the projected expression into every reference to its output, and these wraps chain, so a stage
  * reading the value N times evaluates the whole prior chain N times per level. A row-mode wrap
  * stays unfenced, since its select list is plain columns and pulling it up is what lets a later
