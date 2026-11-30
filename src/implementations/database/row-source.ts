@@ -1,3 +1,4 @@
+import assert from "node:assert";
 import { Cast, WithDefault } from "./coerce";
 import { Defaulted, StoredAs } from "./readings";
 import { DocumentKeys, type TableModel } from "./fields";
@@ -447,6 +448,7 @@ export class ExternalRowSource implements RowSource {
   }
 
   private declared(name: string): Compiled {
+    assert(Object.hasOwn(this.table.fields, name), `Unknown field ${name}`);
     const spec = this.table.fields[name];
     if (this.reads === "output" || !spec.native) {
       return { sql: this.column(name), type: spec.type };

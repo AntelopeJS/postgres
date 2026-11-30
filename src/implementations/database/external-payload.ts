@@ -249,6 +249,10 @@ function TakeReadOnly(
 }
 
 function TakeField(walk: ExternalWalk, name: string, value: Member): void {
+  assert(
+    Object.hasOwn(walk.model.fields, name),
+    `Unknown external field ${name}`,
+  );
   const spec = walk.model.fields[name];
   const supplied = value.kind !== "absent" && value.kind !== "null";
   const descriptor = spec.native;
