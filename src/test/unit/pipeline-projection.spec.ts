@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 
-import { Render } from "../../implementations/database/render";
+import { FENCE_OFFSET, Render } from "../../implementations/database/render";
 import {
   Apply,
   CallerRoot,
@@ -23,7 +23,9 @@ const AGE_FROM_JSON =
   `(CASE WHEN jsonb_typeof(to_jsonb("t1"."value")) = 'number'` +
   ` THEN ((to_jsonb("t1"."value") #>> '{}')::double precision) END)`;
 
-const MAPPED_AGE = `(SELECT "t0"."age" AS "value" ${FROM_TABLE})`;
+const FENCE = ` OFFSET ${FENCE_OFFSET}`;
+
+const MAPPED_AGE = `(SELECT "t0"."age" AS "value" ${FROM_TABLE}${FENCE})`;
 
 describe("the key stage", () => {
   it("resolves a literal name to its own declared column", () => {
@@ -69,7 +71,7 @@ describe("the key stage", () => {
     const { relation } = Apply(Root().key("meta").key("owner"));
     expect(relation.alias).to.equal("t1");
     expect(relation.from).to.equal(
-      `(SELECT "t0"."meta" AS "value" ${FROM_TABLE})`,
+      `(SELECT "t0"."meta" AS "value" ${FROM_TABLE}${FENCE})`,
     );
   });
 
@@ -246,7 +248,7 @@ describe("the without stage", () => {
       `SELECT (SELECT "t2"."kept" - array['age']::text[]` +
         ` FROM (SELECT to_jsonb("t1"."value") AS "kept") AS "t2"` +
         ` WHERE jsonb_typeof("t2"."kept") IN ('object', 'array'))` +
-        ` AS "value" FROM (SELECT "t0"."name" AS "value" ${FROM_TABLE}) AS "t1"`,
+        ` AS "value" FROM (SELECT "t0"."name" AS "value" ${FROM_TABLE}${FENCE}) AS "t1"`,
     );
   });
 
