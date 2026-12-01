@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.4.7
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.6...v0.4.7)
+
+### 🩹 Fixes
+
+- **render:** Fence a wrapped projection so the planner computes it once ([#145](https://github.com/AntelopeJS/postgres/pull/145))
+- **render:** Leave a bare column projection unfenced so min and max use the index ([#148](https://github.com/AntelopeJS/postgres/pull/148))
+
+### 📦 Build
+
+- **deps:** Bump tooling-configs to 0.10.15 and run sync ([#139](https://github.com/AntelopeJS/postgres/pull/139))
+- **deps:** Bump tooling-configs to 0.10.18 and core to 1.25.0 ([#144](https://github.com/AntelopeJS/postgres/pull/144))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/core to v1.24.12 ([#140](https://github.com/AntelopeJS/postgres/pull/140))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.16 ([#136](https://github.com/AntelopeJS/postgres/pull/136))
+- **deps:** Update dependency @types/node to ^22.20.7 ([#143](https://github.com/AntelopeJS/postgres/pull/143))
+- **deps:** Update dependency release-it to v21 ([#147](https://github.com/AntelopeJS/postgres/pull/147))
+
+### ✅ Tests
+
+- **cursors:** Fill the endings map through one options set ([#141](https://github.com/AntelopeJS/postgres/pull/141))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+- dada-sudo
+
 ## v0.4.6
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.5...v0.4.6)
