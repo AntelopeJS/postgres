@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.4.8
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.7...v0.4.8)
+
+### 📦 Build
+
+- **deps:** Update mocha to v12 and core to 1.25.2 ([#149](https://github.com/AntelopeJS/postgres/pull/149))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.19 ([#142](https://github.com/AntelopeJS/postgres/pull/142))
+- **deps:** Update dependency @antelopejs/interface-database to v0.4.5 ([#150](https://github.com/AntelopeJS/postgres/pull/150))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.4.7
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.6...v0.4.7)
