@@ -96,7 +96,7 @@ export function DecodeRow(row: RowObject, table: TableModel): RowObject {
   for (const name of Object.keys(table.fields)) {
     const spec = table.fields[name];
     const value = OwnCell(row, spec.column);
-    if (value === null || value === undefined) {
+    if (value === undefined) {
       continue;
     }
     document[name] = ReviveValue(value, spec.type);
