@@ -96,7 +96,7 @@ describe("ReviveValue", () => {
 });
 
 describe("DecodeRow", () => {
-  it("merges _extra over the declared columns and drops nulls", () => {
+  it("merges _extra over the declared columns and keeps a NULL column as null", () => {
     const row = {
       _id: "a",
       car: "Peugeot",
@@ -106,6 +106,7 @@ describe("DecodeRow", () => {
     expect(DecodeRow(row, vehicles)).to.deep.equal({
       _id: "a",
       car: "Peugeot",
+      price: null,
       productIds: ["p1"],
     });
   });
