@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.4.9
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.8...v0.4.9)
+
+### 🩹 Fixes
+
+- Promote work/2026-12-06-fix-the-bugs-and-gaps-found-in-the-2026-93556d1c to main ([#156](https://github.com/AntelopeJS/postgres/pull/156))
+- **deps:** Depend on the stable @antelopejs/interface-database and @antelopejs/interface-database-decorators
+
+### 📦 Build
+
+- **deps:** Pin interface-database to 0.4.6-next.160.ge6d2fb7 ([#157](https://github.com/AntelopeJS/postgres/pull/157))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/core to v1.25.3 ([#151](https://github.com/AntelopeJS/postgres/pull/151))
+- **deps:** Update antelopejs tooling configs ([#152](https://github.com/AntelopeJS/postgres/pull/152))
+- **deps:** Update dependency @antelopejs/interface-database-catalog to v0.1.2 ([#153](https://github.com/AntelopeJS/postgres/pull/153))
+- **deps:** Update non-major dependencies ([#154](https://github.com/AntelopeJS/postgres/pull/154))
+
+### ✅ Tests
+
+- **database:** Cover a @Localized write to a NULL column ([#158](https://github.com/AntelopeJS/postgres/pull/158))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.4.8
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.7...v0.4.8)

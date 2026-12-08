@@ -1,6 +1,6 @@
 {
   "name": "@antelopejs/postgres",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "PostgreSQL backend for AntelopeJS, implementing the Database interface on relational tables, with an external mode for existing databases.",
   "keywords": [
     "antelopejs",
@@ -52,14 +52,14 @@
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.0",
-    "@antelopejs/interface-database": "0.4.6-next.160.ge6d2fb7",
+    "@antelopejs/interface-database": "~0.4.6",
     "@antelopejs/interface-database-catalog": "~0.1.1",
     "pg": "^8.22.0",
     "pg-connection-string": "^2.14.0"
   },
   "devDependencies": {
     "@antelopejs/core": "~1.25.2",
-    "@antelopejs/interface-database-decorators": "0.5.5-next.168.ga48e571",
+    "@antelopejs/interface-database-decorators": "~0.5.5",
     "@antelopejs/tooling-configs": "~0.10.18",
     "@testcontainers/postgresql": "^12.0.4",
     "@types/chai": "^5.0.0",
