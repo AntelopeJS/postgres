@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.4.10
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.9...v0.4.10)
+
+### 🩹 Fixes
+
+- Turn postgres main green (decorators ~0.6.0, index-plan seed timeout) ([#164](https://github.com/AntelopeJS/postgres/pull/164))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.23 ([#160](https://github.com/AntelopeJS/postgres/pull/160))
+- **deps:** Update dependency @antelopejs/core to v1.25.5 ([#159](https://github.com/AntelopeJS/postgres/pull/159))
+- **deps:** Update dependency @antelopejs/tooling-configs to ~0.11.0 ([#161](https://github.com/AntelopeJS/postgres/pull/161))
+- **deps:** Update dependency @antelopejs/core to ~1.26.0 ([#162](https://github.com/AntelopeJS/postgres/pull/162))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.8 ([#163](https://github.com/AntelopeJS/postgres/pull/163))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.4.9
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.8...v0.4.9)
