@@ -44,6 +44,7 @@ const SCHEMA_ID = "index_plan";
 const INSTANCE = "one";
 const ROW_COUNT = 20000;
 const DISTINCT_NAMES = 50;
+const SEED_TIMEOUT_MS = 60_000;
 
 const DEFINITION: SchemaDefinition = {
   people: { fields: { name: "string" }, indexes: { name: {} } },
@@ -95,7 +96,10 @@ async function SeedPeople(): Promise<void> {
 }
 
 describe("an aggregate over a mapped indexed column", () => {
-  before(SeedPeople);
+  before(async function () {
+    this.timeout(SEED_TIMEOUT_MS);
+    await SeedPeople();
+  });
 
   after(async () => {
     await schema.destroyInstance(INSTANCE).run();
