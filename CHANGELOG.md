@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.4.11
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.10...v0.4.11)
+
+### 🩹 Fixes
+
+- **test:** Pass --timeout 30000 to ajs module test ([#170](https://github.com/AntelopeJS/postgres/pull/170))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.9 ([#166](https://github.com/AntelopeJS/postgres/pull/166))
+- **deps:** Update antelopejs packages ([#165](https://github.com/AntelopeJS/postgres/pull/165))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.10 ([#167](https://github.com/AntelopeJS/postgres/pull/167))
+- **deps:** Update dependency @types/node to ^22.20.8 ([#168](https://github.com/AntelopeJS/postgres/pull/168))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.4.10
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.9...v0.4.10)
