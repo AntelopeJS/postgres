@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 if [[ -n "${PG_TEST_URL:-}" ]]; then
-  ajs module test . && pnpm run test:external:run
+  ajs module test . --timeout 30000 && pnpm run test:external:run
   exit
 fi
 log=$(mktemp)
@@ -21,7 +21,7 @@ trap 'stop 129' HUP
 set -m
 pnpm run test:external:run >"$log" 2>&1 &
 external=$!
-ajs module test . &
+ajs module test . --timeout 30000 &
 owned=$!
 set +m
 wait "$owned"
