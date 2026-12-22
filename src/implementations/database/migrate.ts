@@ -76,16 +76,27 @@ async function RetryOnDuplicateObject<T>(work: () => Promise<T>): Promise<T> {
   return work();
 }
 
-async function Apply(
+/** Waits for the schema's tables lock, which the transaction holds until it ends. */
+async function LockTables(
+  client: PoolClient,
   schemaName: string,
-  statements: readonly string[],
 ): Promise<void> {
-  if (statements.length === 0) {
-    return;
-  }
-  await InTransaction(schemaName, (client) =>
-    RunEach(client, schemaName, statements),
+  await client.query(
+    TABLES_LOCK_SQL,
+    LockKey(TABLES_LOCK_NAMESPACE, schemaName),
   );
+}
+
+/**
+ * Applies the bootstrap, one process at a time. `CREATE OR REPLACE FUNCTION` rewrites its catalog
+ * row even when nothing changed, and PostgreSQL fails a second process that rewrites it meanwhile
+ * with `tuple concurrently updated`.
+ */
+function Bootstrap(): Promise<void> {
+  return InTransaction(REGISTRY_SCHEMA, async (client) => {
+    await LockTables(client, REGISTRY_SCHEMA);
+    await RunEach(client, REGISTRY_SCHEMA, BOOTSTRAP_STATEMENTS);
+  });
 }
 
 function EnsureRegistry(): Promise<void> {
@@ -94,15 +105,15 @@ function EnsureRegistry(): Promise<void> {
     return registryReady;
   }
   triggersReady.clear();
-  const pending: Promise<void> = RetryOnDuplicateObject(() =>
-    Apply(REGISTRY_SCHEMA, BOOTSTRAP_STATEMENTS),
-  ).catch((err: unknown) => {
-    if (registryReady === pending) {
-      registryReady = undefined;
-      registryFor = undefined;
-    }
-    throw err;
-  });
+  const pending: Promise<void> = RetryOnDuplicateObject(Bootstrap).catch(
+    (err: unknown) => {
+      if (registryReady === pending) {
+        registryReady = undefined;
+        registryFor = undefined;
+      }
+      throw err;
+    },
+  );
   registryReady = pending;
   registryFor = pool;
   return pending;
@@ -227,10 +238,7 @@ function ConvergeTablesLocked(
 ): Promise<boolean> {
   const baseline = SeedStatements(schemaName).length;
   return InTransaction(schemaName, async (client) => {
-    await client.query(
-      TABLES_LOCK_SQL,
-      LockKey(TABLES_LOCK_NAMESPACE, schemaName),
-    );
+    await LockTables(client, schemaName);
     if (!isCurrent()) {
       return true;
     }
