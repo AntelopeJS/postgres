@@ -1,5 +1,9 @@
 # Changelog
 
+### Upgrade notes
+
+- `lookup` on an array local key now finds its rows through the index over the other key when that key is a text column, `_id` included. The rows it matches are the same. The order of the elements in the looked-up array was never guaranteed, and it can change with this release. A caller that needs an order must sort the array itself.
+
 ## v0.4.11
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.10...v0.4.11)
