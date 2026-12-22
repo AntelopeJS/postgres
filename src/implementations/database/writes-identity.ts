@@ -14,11 +14,22 @@ import { type TableOrigin } from "./relation";
 import { Render } from "./render";
 import { GuardJson, OBJECT_TYPEOF, TextArray } from "./jsonb";
 import { EXTRA_COLUMN, ID_COLUMN, type QueryStage } from "./utils";
-import { type Compiled, QualifiedColumn, QuoteIdentifier } from "./sql";
-import { DeclaredColumns, DocumentKeys, type TableModel } from "./fields";
+import {
+  type Compiled,
+  JsonKey,
+  QualifiedColumn,
+  QuoteIdentifier,
+} from "./sql";
+import {
+  DeclaredColumns,
+  DocumentKeys,
+  type FieldSpec,
+  type TableModel,
+} from "./fields";
 import {
   DecodeValue,
   FUNCTION_BODY,
+  NULL_JSON,
   type RecordedFunction,
   WithBoundArguments,
 } from "./value";
@@ -261,12 +272,24 @@ function MappedKeyTypes(model: TableModel): KeyTypes {
 }
 
 /**
- * The mapper's document with everything that has a column of its own taken out of it.
- * Guarded on the document being an object and defaulted to an empty one, since the column is `NOT NULL`.
+ * One declared column after a mapper: the member its document names, else what the row holds.
+ * A member the document sets to null is a json null, so only a member it does not name is SQL NULL.
+ */
+function MappedMember(mapped: Compiled, name: string, spec: FieldSpec): string {
+  const kept = QualifiedColumn(WRITE_ALIAS, spec.column);
+  const named = new JsonRowSource(mapped).field(name).sql;
+  return `(CASE WHEN ${JsonKey(mapped.sql, name)} IS NULL THEN ${kept} ELSE ${named} END)`;
+}
+
+/**
+ * The row's overflow document merged with the mapper's keys that have no column of their own.
+ * A document that is not an object names no key, and so merges an empty one.
  */
 function MappedExtra(mapped: Compiled, model: TableModel): string {
-  const kept = `(${mapped.sql} - ${TextArray(DocumentKeys(model))})`;
-  return `COALESCE(${GuardJson(mapped, OBJECT_TYPEOF, kept)}, ${EMPTY_EXTRA})`;
+  const undeclared = `(${mapped.sql} - ${TextArray(DocumentKeys(model))})`;
+  return MergeExtra(
+    `COALESCE(${GuardJson(mapped, OBJECT_TYPEOF, undeclared)}, ${EMPTY_EXTRA})`,
+  );
 }
 
 /**
@@ -283,7 +306,7 @@ function MappedTarget(columns: string[]): string {
 
 /**
  * Assigns every column at once from one evaluation of a mapper whose keys are not statically known.
- * The body is spelled once as a derived table, and targets and reads come from one positional walk.
+ * The body is a derived table that `OFFSET 0` keeps the planner from copying into each column's read.
  */
 function MultiAssignment(
   origin: TableOrigin,
@@ -295,14 +318,13 @@ function MultiAssignment(
     sql: QualifiedColumn(alias, MAPPED_COLUMN),
     type: JsonOf(MappedKeyTypes(origin.model)),
   };
-  const source = new JsonRowSource(mapped);
   const declared = Object.entries(origin.model.fields);
   const columns = [...declared.map(([, spec]) => spec.column), EXTRA_COLUMN];
   const reads = [
-    ...declared.map(([name]) => source.field(name).sql),
+    ...declared.map(([name, spec]) => MappedMember(mapped, name, spec)),
     MappedExtra(mapped, origin.model),
   ];
-  const held = `(SELECT ${document.sql} AS ${QuoteIdentifier(MAPPED_COLUMN)}) AS ${QuoteIdentifier(alias)}`;
+  const held = `(SELECT ${document.sql} AS ${QuoteIdentifier(MAPPED_COLUMN)} OFFSET 0) AS ${QuoteIdentifier(alias)}`;
   return `${MappedTarget(columns)} = (SELECT ${reads.join(", ")} FROM ${held})`;
 }
 
@@ -325,7 +347,7 @@ function MappedColumns(
     return ChangedColumnsOf(split, stage);
   }
   const document = WithBoundArguments(mapper, context, bindings, () =>
-    DecodeValue(body, context),
+    context.withUndefinedAs(NULL_JSON, () => DecodeValue(body, context)),
   );
   assert(
     document,

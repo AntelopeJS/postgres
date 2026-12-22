@@ -64,13 +64,18 @@ function Member(alias: string, name: string): string {
   return `("${alias}"."doc" -> '${name}')`;
 }
 
-/** The overflow document a mapper leaves behind: its own, minus everything with a column. */
+/** The row's overflow document, merged with the mapper's own minus everything with a column. */
 function MappedExtra(alias: string): string {
   const document = `"${alias}"."doc"`;
   return (
-    `COALESCE((CASE WHEN jsonb_typeof(${document}) = 'object' THEN (${document} -` +
-    " array['_id', '_instance', 'name', 'age', 'isActive', 'joined', 'meta']::text[]) END), '{}'::jsonb)"
+    `(${EXISTING_EXTRA} || COALESCE((CASE WHEN jsonb_typeof(${document}) = 'object' THEN (${document} -` +
+    " array['_id', '_instance', 'name', 'age', 'isActive', 'joined', 'meta']::text[]) END), '{}'::jsonb))"
   );
+}
+
+/** What a column holds after a mapper: its member where the document names it, else its own value. */
+function Named(alias: string, column: string, read: string): string {
+  return `(CASE WHEN ${Member(alias, column)} IS NULL THEN "w0"."${column}" ELSE ${read} END)`;
 }
 
 /**
@@ -83,16 +88,32 @@ function MappedExtra(alias: string): string {
 function MappedReads(alias: string): string {
   const joined = Member(alias, "joined");
   return [
-    `(CASE WHEN jsonb_typeof(${Member(alias, "name")}) = 'string'` +
-      ` THEN (${Member(alias, "name")} #>> '{}') END)`,
-    `(CASE WHEN jsonb_typeof(${Member(alias, "age")}) = 'number'` +
-      ` THEN ((${Member(alias, "age")} #>> '{}')::double precision) END)`,
-    `(CASE WHEN jsonb_typeof(${Member(alias, "isActive")}) = 'boolean'` +
-      ` THEN ((${Member(alias, "isActive")} #>> '{}')::boolean) END)`,
-    `(CASE WHEN jsonb_typeof(${joined}) = 'string' AND` +
-      ` pg_input_is_valid((${joined} #>> '{}'), 'timestamptz')` +
-      ` THEN ((${joined} #>> '{}')::timestamptz) END)`,
-    Member(alias, "meta"),
+    Named(
+      alias,
+      "name",
+      `(CASE WHEN jsonb_typeof(${Member(alias, "name")}) = 'string'` +
+        ` THEN (${Member(alias, "name")} #>> '{}') END)`,
+    ),
+    Named(
+      alias,
+      "age",
+      `(CASE WHEN jsonb_typeof(${Member(alias, "age")}) = 'number'` +
+        ` THEN ((${Member(alias, "age")} #>> '{}')::double precision) END)`,
+    ),
+    Named(
+      alias,
+      "isActive",
+      `(CASE WHEN jsonb_typeof(${Member(alias, "isActive")}) = 'boolean'` +
+        ` THEN ((${Member(alias, "isActive")} #>> '{}')::boolean) END)`,
+    ),
+    Named(
+      alias,
+      "joined",
+      `(CASE WHEN jsonb_typeof(${joined}) = 'string' AND` +
+        ` pg_input_is_valid((${joined} #>> '{}'), 'timestamptz')` +
+        ` THEN ((${joined} #>> '{}')::timestamptz) END)`,
+    ),
+    Named(alias, "meta", Member(alias, "meta")),
     MappedExtra(alias),
   ].join(", ");
 }
@@ -101,7 +122,7 @@ function MappedReads(alias: string): string {
 function Mapped(body: string, alias: string): string {
   return (
     '("name", "age", "isActive", "joined", "meta", "_extra") =' +
-    ` (SELECT ${MappedReads(alias)} FROM (SELECT ${body} AS "doc") AS "${alias}")`
+    ` (SELECT ${MappedReads(alias)} FROM (SELECT ${body} AS "doc" OFFSET 0) AS "${alias}")`
   );
 }
 
@@ -165,7 +186,7 @@ describe("the update statement's mapper, whose body is an expression", () => {
     const written = Write(Root().update((doc) => doc.merge({ x: MEMBER })));
     expect(Occurrences(Sql(written), MERGED_MEMBER)).to.equal(1);
     expect(Sql(written)).to.contain(
-      `FROM (SELECT ${Merged(MERGED_HELD)} AS "doc") AS "${MERGED_MAPPED}")`,
+      `FROM (SELECT ${Merged(MERGED_HELD)} AS "doc" OFFSET 0) AS "${MERGED_MAPPED}")`,
     );
   });
 
@@ -180,6 +201,7 @@ describe("the update statement's mapper, whose body is an expression", () => {
     );
     expect(Sql(written)).to.contain(
       `UPDATE ${NOTES_TABLE} AS "w0" SET ("summ", "_extra") = (SELECT (CASE WHEN` +
+        ` ${Member(MERGED_MAPPED, "summary")} IS NULL THEN "w0"."summ" ELSE (CASE WHEN` +
         ` jsonb_typeof(("${MERGED_MAPPED}"."doc" -> 'summary')) = 'string'`,
     );
   });
@@ -187,7 +209,7 @@ describe("the update statement's mapper, whose body is an expression", () => {
   it("assigns a bare column where the table declares no fields of its own", () => {
     const written = Write(LogsRoot().update((doc) => doc.merge({ x: MEMBER })));
     expect(Sql(written)).to.contain(
-      `UPDATE ${LOGS_TABLE} AS "w0" SET "_extra" = (SELECT COALESCE(`,
+      `UPDATE ${LOGS_TABLE} AS "w0" SET "_extra" = (SELECT (${EXISTING_EXTRA} || COALESCE(`,
     );
     expect(Sql(written)).to.not.contain('("_extra") =');
   });

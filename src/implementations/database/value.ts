@@ -137,7 +137,10 @@ function DecodeArray(list: ListMember, context: DecodingContext): Compiled {
   return { sql: `jsonb_build_array(${parts.join(", ")})`, type: ArrayOf(elem) };
 }
 
-/** A document built from named members, each cast to jsonb; an absent member is left out. */
+/**
+ * A document built from named members, each cast to jsonb. An absent member is left out, unless the
+ * context names what to build it as.
+ */
 export function DecodeEntries(
   entries: [string, Member][],
   context: DecodingContext,
@@ -145,7 +148,7 @@ export function DecodeEntries(
   const parts: string[] = [];
   const keyTypes: Record<string, SqlType> = {};
   for (const [name, item] of entries) {
-    const compiled = DecodeValue(item, context);
+    const compiled = DecodeValue(item, context) ?? context.undefinedMember;
     if (!compiled) {
       continue;
     }

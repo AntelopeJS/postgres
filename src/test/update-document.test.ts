@@ -34,3 +34,18 @@ describe("update given a document shaped like a recorded lambda", () => {
     });
   });
 });
+
+describe("update given a function that returns a list", () => {
+  it("leaves the row as it is, even when an item is the name of a field", async () => {
+    await table.delete().run();
+    await table.insert({ _id: ID, stage: "before", args: ["stage"] }).run();
+    await table
+      .get(ID)
+      .update((row) => row.key("args").cast<Pick<Document, "stage">>())
+      .run();
+    expect(await table.get(ID).run()).to.deep.include({
+      stage: "before",
+      args: ["stage"],
+    });
+  });
+});
