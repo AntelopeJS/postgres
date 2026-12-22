@@ -1,5 +1,13 @@
 # Changelog
 
+### Upgrade notes
+
+- `update(fn)` keeps the fields that a computed document does not name ([#172](https://github.com/AntelopeJS/postgres/pull/172)). Up to 0.4.11, when the function returned a document that the database computes, the update set every declared field that the document did not name to `NULL`, and removed every such undeclared field. A document that the row did not hold emptied the whole row.
+- **Look for rows that an earlier version damaged.** This release does not repair them. Search your code for `update` calls whose function returns anything other than an object literal, such as `update((row) => row.key("patch"))`, `update((row) => row.key("patch").default({ … }))` or `update((row) => ValueProxy.constant({ … }).merge({ … }))`. In the tables that they write, look for rows whose other fields are `NULL` or missing.
+- These writes were not affected: `update` with a document, `update((row) => ({ … }))`, `update((row) => row.merge({ … }))`, `insert` with or without `conflict`, `replace`, `atomicMutation`, and every write in external mode.
+- A computed document now writes a field set to `undefined` as `null`, as `@antelopejs/mongodb` does. Before, `update((row) => row.merge({ note: undefined }))` kept the stored `note`.
+- The upgrade needs no change in code, module config or stored data.
+
 ## v0.4.11
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.10...v0.4.11)
