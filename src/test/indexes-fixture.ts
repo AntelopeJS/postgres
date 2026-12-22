@@ -103,18 +103,28 @@ export async function ReleaseWrites(client: PoolClient): Promise<void> {
   client.release();
 }
 
-export async function CaptureWarnings(
+async function CaptureLogs(
+  level: "Warn" | "Error",
   work: () => Promise<void>,
 ): Promise<string[]> {
-  const warnings: string[] = [];
-  const original = Logger.Warn.bind(Logger);
-  Logger.Warn = (...args: unknown[]) => {
-    warnings.push(args.map(String).join(" "));
+  const lines: string[] = [];
+  const original = Logger[level].bind(Logger);
+  Logger[level] = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
   };
   try {
     await work();
   } finally {
-    Logger.Warn = original;
+    Logger[level] = original;
   }
-  return warnings;
+  return lines;
+}
+
+export function CaptureWarnings(work: () => Promise<void>): Promise<string[]> {
+  return CaptureLogs("Warn", work);
+}
+
+/** Runs work and answers what it logged as errors, which is how an index phase that fails reports. */
+export function CaptureErrors(work: () => Promise<void>): Promise<string[]> {
+  return CaptureLogs("Error", work);
 }

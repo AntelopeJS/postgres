@@ -4,7 +4,7 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../logger";
 import { ReadTable } from "./introspect";
-import { SchemaName } from "./identifier";
+import { QualifiedName, SchemaName, TableName } from "./identifier";
 import { REGISTRY_SCHEMA } from "./utils";
 import type { SchemaModel } from "./fields";
 import { REGISTRY_STATEMENTS } from "./instances";
@@ -30,16 +30,20 @@ const TRANSACTION_PROLOGUE = [BEGIN, UNLIMITED_STATEMENT_TIMEOUT];
 
 const TABLES_LOCK_NAMESPACE = "antelopejs:converge:tables:";
 const INDEXES_LOCK_NAMESPACE = "antelopejs:converge:indexes:";
+const TABLE_LOCK_NAMESPACE = "antelopejs:converge:table:";
 const TABLES_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 const TRY_INDEXES_LOCK_SQL =
   "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked";
-const INDEXES_UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtextextended($1, 0))";
+const TRY_TABLE_LOCKS_SQL =
+  "SELECT bool_and(pg_try_advisory_xact_lock(hashtextextended(key, 0))) AS locked FROM unnest($1::text[]) AS key";
+const TABLE_LOCK_SQL = "SELECT pg_advisory_lock(hashtextextended($1, 0))";
+const UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtextextended($1, 0))";
 const CANCEL_BACKEND_SQL = "SELECT pg_cancel_backend($1)";
 const BACKEND_PID_SQL = "SELECT pg_backend_pid() AS pid";
 const UNLIMITED_SESSION_STATEMENT_TIMEOUT = "SET statement_timeout = 0";
 const RESTORE_SESSION_STATEMENT_TIMEOUT = "RESET statement_timeout";
 
-/** The pause before a lock another process holds is tried again; it doubles up to the longest. */
+/** The pause before a lock held for an index build is tried again; it doubles up to the longest. */
 const FIRST_PAUSE_MS = 10;
 const LONGEST_PAUSE_MS = 500;
 
@@ -61,10 +65,17 @@ interface IndexBuild {
   keepsUndeclared: boolean;
 }
 
-/** What converging a schema's tables changes, and what it declined to change. */
+/** What converging a schema's tables changes, the existing tables among them, and what it declined. */
 interface SchemaChanges {
+  alteredTables: string[];
   statements: string[];
   warnings: string[];
+}
+
+/** The index statements a table needs. */
+interface TableIndexing {
+  readonly table: string;
+  readonly statements: readonly string[];
 }
 
 const INDEX_BUILD_STOPPED = new Error(
@@ -163,14 +174,15 @@ async function Rollback(client: PoolClient): Promise<boolean> {
  * Runs work as one transaction on one client, held for its duration.
  * Nothing in between may touch the pool, and a client whose `ROLLBACK` missed is destroyed.
  */
-async function InTransaction(
+async function InTransaction<T>(
   schemaName: string,
-  work: (client: PoolClient) => Promise<void>,
-): Promise<void> {
+  work: (client: PoolClient) => Promise<T>,
+): Promise<T> {
   const client = await AcquireClient();
+  let result: T;
   try {
     await RunEach(client, schemaName, TRANSACTION_PROLOGUE);
-    await work(client);
+    result = await work(client);
     await RunEach(client, schemaName, [COMMIT]);
   } catch (err) {
     const rolledBack = await Rollback(client);
@@ -178,6 +190,7 @@ async function InTransaction(
     throw err;
   }
   client.release();
+  return result;
 }
 
 async function Apply(
@@ -212,12 +225,63 @@ function EnsureRegistry(): Promise<void> {
   return pending;
 }
 
+function LockKey(namespace: string, name: string): string[] {
+  return [`${namespace}${name}`];
+}
+
+function TableLockKey(schemaName: string, table: string): string[] {
+  return LockKey(TABLE_LOCK_NAMESPACE, QualifiedName(schemaName, table));
+}
+
+/**
+ * Takes the lock an index phase holds on each table it is building on, or answers false at once.
+ *
+ * No DDL may meet a running index build of the same table. It would wait for the build holding a
+ * snapshot, the build ends by waiting for every older snapshot, and PostgreSQL kills one of the
+ * two; until then the waiting DDL also holds back every read and write queued behind it.
+ */
+async function TryTableLocks(
+  client: PoolClient,
+  schemaName: string,
+  tables: readonly string[],
+): Promise<boolean> {
+  if (tables.length === 0) {
+    return true;
+  }
+  const keys = tables.flatMap((table) => TableLockKey(schemaName, table));
+  const result = await client.query<LockRow>(TRY_TABLE_LOCKS_SQL, [keys]);
+  return result.rows[0].locked;
+}
+
+/**
+ * Runs work until it answers that it got the lock an index build may hold, pausing in between. The
+ * work ends its transaction and gives its client back before it answers false, because any wait
+ * inside PostgreSQL may hold a snapshot, which the build would wait for in turn.
+ */
+async function RetryWhileLocked(work: () => Promise<boolean>): Promise<void> {
+  let pause = FIRST_PAUSE_MS;
+  while (!(await work())) {
+    await delay(pause);
+    pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
+  }
+}
+
 async function InstallTriggers(
   schemaId: string,
   tableId: string,
 ): Promise<void> {
   await EnsureRegistry();
-  await Apply(SchemaName(schemaId), TriggerStatements(schemaId, tableId));
+  const schemaName = SchemaName(schemaId);
+  const statements = TriggerStatements(schemaId, tableId);
+  await RetryWhileLocked(() =>
+    InTransaction(schemaName, async (client) => {
+      if (!(await TryTableLocks(client, schemaName, [TableName(tableId)]))) {
+        return false;
+      }
+      await RunEach(client, schemaName, statements);
+      return true;
+    }),
+  );
 }
 
 /**
@@ -282,12 +346,16 @@ async function PlanSchema(
   mode: MigrationMode,
 ): Promise<SchemaChanges> {
   const merged: SchemaChanges = {
+    alteredTables: [],
     statements: SeedStatements(schemaName),
     warnings: [],
   };
   for (const plan of plans) {
     const actual = await ReadTable(client, schemaName, plan.table);
     const table = PlanTable(schemaName, plan, actual, mode);
+    if (actual.columns.length > 0 && table.statements.length > 0) {
+      merged.alteredTables.push(plan.table);
+    }
     merged.statements.push(...table.statements);
     merged.warnings.push(...table.warnings);
   }
@@ -315,16 +383,15 @@ function ReportIndexBuilds(schemaName: string, applied: number): void {
   );
 }
 
-function LockKey(namespace: string, schemaName: string): string[] {
-  return [`${namespace}${schemaName}`];
-}
-
-/** Plans and applies the schema, its tables and columns, holding the schema's tables lock. */
+/**
+ * Plans and applies the schema, its tables and columns, holding the schema's tables lock. Answers
+ * false, having changed nothing, when an index is being built on a table it has to alter.
+ */
 function ConvergeTablesLocked(
   schemaName: string,
   plans: readonly TablePlan[],
   isCurrent: () => boolean,
-): Promise<void> {
+): Promise<boolean> {
   const baseline = SeedStatements(schemaName).length;
   return InTransaction(schemaName, async (client) => {
     await client.query(
@@ -332,13 +399,17 @@ function ConvergeTablesLocked(
       LockKey(TABLES_LOCK_NAMESPACE, schemaName),
     );
     if (!isCurrent()) {
-      return;
+      return true;
     }
     const mode = GetOptions().migrations;
     const changes = await PlanSchema(client, schemaName, plans, mode);
+    if (!(await TryTableLocks(client, schemaName, changes.alteredTables))) {
+      return false;
+    }
     await RunEach(client, schemaName, changes.statements);
     ReportConvergence(schemaName, changes.statements.length - baseline);
     WarnOnce(changes.warnings);
+    return true;
   });
 }
 
@@ -352,8 +423,9 @@ function ConvergeTablesLocked(
  *
  * Processes converging the same schema take turns through a transaction-scoped advisory lock per
  * schema, awaited with `pg_advisory_xact_lock`, and the one that goes second re-reads the catalog
- * and finds nothing left to do. Blocking on it is safe because its holder never builds an index
- * concurrently, and the lock ends with the transaction, so a process that dies mid-way releases it.
+ * and finds nothing left to do. Blocking on it is safe because its holder neither builds an index
+ * concurrently nor waits for one, and the lock ends with the transaction, so a process that dies
+ * mid-way releases it.
  *
  * A duplicate-object failure means something outside that lock — a process on an older version of
  * this adapter — created an object between the introspection and the DDL, which makes the diff
@@ -363,6 +435,9 @@ function ConvergeTablesLocked(
  * Definitions of one schema sent close together reach the lock in any order. `isCurrent` is asked
  * once the lock is held, and a definition replaced by then applies nothing: under `destructive` it
  * would drop the columns its replacement has just added.
+ *
+ * A definition that alters a table waits for the index being built on it, see
+ * {@link TryTableLocks}; one that only creates tables does not.
  */
 export async function ConvergeTables(
   schemaId: string,
@@ -373,8 +448,10 @@ export async function ConvergeTables(
   const schemaName = SchemaName(schemaId);
   const plans = BuildSchemaPlan(schema, model);
   await EnsureRegistry();
-  await RetryOnDuplicateObject(() =>
-    ConvergeTablesLocked(schemaName, plans, isCurrent),
+  await RetryWhileLocked(() =>
+    RetryOnDuplicateObject(() =>
+      ConvergeTablesLocked(schemaName, plans, isCurrent),
+    ),
   );
   return plans;
 }
@@ -384,30 +461,43 @@ async function PlanIndexPhase(
   schemaName: string,
   plans: readonly TablePlan[],
   keepsUndeclared: boolean,
-): Promise<string[]> {
-  const statements: string[] = [];
+): Promise<TableIndexing[]> {
+  const tables: TableIndexing[] = [];
   for (const plan of plans) {
     const actual = await ReadTable(client, schemaName, plan.table);
-    statements.push(
-      ...PlanIndexStatements(schemaName, plan, actual, keepsUndeclared),
+    const statements = PlanIndexStatements(
+      schemaName,
+      plan,
+      actual,
+      keepsUndeclared,
     );
+    if (statements.length > 0) {
+      tables.push({ table: plan.table, statements });
+    }
   }
-  return statements;
+  return tables;
 }
 
-/** Runs the index statements one by one, stopping between two when shutdown asked it to. */
+/**
+ * Runs a table's index statements one by one, holding the lock that keeps the table from being
+ * altered meanwhile, and stopping between two when shutdown asked it to. Waiting for that lock is
+ * safe: whatever else holds it is DDL that took {@link TryTableLocks}, which waits for no build.
+ */
 async function RunIndexStatements(
   client: PoolClient,
   build: IndexBuild,
   schemaName: string,
-  statements: readonly string[],
+  { table, statements }: TableIndexing,
 ): Promise<void> {
+  const key = TableLockKey(schemaName, table);
+  await client.query(TABLE_LOCK_SQL, key);
   for (const statement of statements) {
     if (build.isStopping) {
       throw INDEX_BUILD_STOPPED;
     }
     await RunEach(client, schemaName, [statement]);
   }
+  await client.query(UNLOCK_SQL, key);
 }
 
 async function TryIndexesLock(
@@ -429,15 +519,20 @@ async function BuildIndexesLocked(
   await client.query(UNLIMITED_SESSION_STATEMENT_TIMEOUT);
   const isLocked = await TryIndexesLock(client, key);
   if (isLocked) {
-    const statements = await PlanIndexPhase(
+    const tables = await PlanIndexPhase(
       client,
       schemaName,
       plans,
       build.keepsUndeclared,
     );
-    await RunIndexStatements(client, build, schemaName, statements);
-    await client.query(INDEXES_UNLOCK_SQL, key);
-    ReportIndexBuilds(schemaName, statements.length);
+    for (const table of tables) {
+      await RunIndexStatements(client, build, schemaName, table);
+    }
+    await client.query(UNLOCK_SQL, key);
+    ReportIndexBuilds(
+      schemaName,
+      tables.reduce((total, table) => total + table.statements.length, 0),
+    );
   }
   await client.query(RESTORE_SESSION_STATEMENT_TIMEOUT);
   return isLocked;
@@ -493,15 +588,14 @@ async function RunQueuedIndexPhase(
   indexBuilds.add(build);
   try {
     await previous;
-    let pause = FIRST_PAUSE_MS;
-    while (
-      !build.isStopping &&
-      !(await RunIndexPhase(build, schemaName, plans))
-    ) {
+    await RetryWhileLocked(async () => {
+      if (build.isStopping) {
+        return true;
+      }
+      const isDone = await RunIndexPhase(build, schemaName, plans);
       build.keepsUndeclared = true;
-      await delay(pause);
-      pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
-    }
+      return isDone;
+    });
   } finally {
     indexBuilds.delete(build);
   }
