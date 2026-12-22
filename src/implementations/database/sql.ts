@@ -102,6 +102,16 @@ export function JsonKey(source: string, key: string): string {
   return `(${source} -> ${QuoteLiteral(key)})`;
 }
 
+/**
+ * An aggregate call that reads only the rows every one of `kept` is true of.
+ * Each condition arrives already parenthesised, since `AND` binds tighter than an `OR` inside one.
+ */
+export function Filtered(call: string, kept: readonly string[] = []): string {
+  return kept.length === 0
+    ? call
+    : `${call} FILTER (WHERE ${kept.join(" AND ")})`;
+}
+
 export function Param(
   params: ParamCollector,
   value: ParamValue,

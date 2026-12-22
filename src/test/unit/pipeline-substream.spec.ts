@@ -291,7 +291,6 @@ describe("a sub-stream that is still a stream", () => {
 
 describe("what a sub-stream refuses", () => {
   const REFUSED: RefusedCase[] = [
-    { name: "filter", sub: (s) => s.filter((row) => row.key("isActive")) },
     { name: "orderBy", sub: (s) => s.orderBy("name") },
     { name: "slice", sub: (s) => s.slice(0, 2) },
     { name: "pluck", sub: (s) => s.pluck("name") },
@@ -308,10 +307,12 @@ describe("what a sub-stream refuses", () => {
     });
   }
 
-  it("names filter itself rather than the value it was given", () => {
+  it("refuses a filter after a distinct, which a FILTER would run too early", () => {
     expect(() =>
-      SubValue((stream) => stream.filter((row) => row.key("isActive"))),
-    ).to.throw(/'filter' stage cannot appear in a group's sub-stream/);
+      SubValue((stream) => stream.distinct("age").filter((age) => age.gt(1))),
+    ).to.throw(
+      /'filter' stage cannot follow a 'distinct' in a group's sub-stream/,
+    );
   });
 
   it("says the stage is legal outside the group, since the same one is", () => {

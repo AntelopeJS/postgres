@@ -243,6 +243,15 @@ describe("a group after a map, whose mapper collects its rows", () => {
     expect(relation.from).to.contain(DOCUMENT_ROWS);
   });
 
+  it("reads the documents when a filter picks the rows it collects", () => {
+    const { relation } = ApplySubqueries(
+      Mapped().group("age", (rows) =>
+        rows.filter((row) => row.key("age").gt(1)),
+      ),
+    );
+    expect(relation.from).to.contain(DOCUMENT_ROWS);
+  });
+
   it("reads the members when the rows are deduped, since that sorts them", () => {
     const { relation } = ApplySubqueries(
       Mapped().group("age", (rows) => rows.distinct("age")),
