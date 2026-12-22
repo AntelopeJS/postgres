@@ -21,7 +21,9 @@
     "url": "git+https://github.com/AntelopeJS/postgres.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/test",
+    "!dist/test-external"
   ],
   "main": "dist/index.js",
   "publishConfig": {
@@ -29,7 +31,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "rimraf dist && tsc",
+    "build": "rimraf dist && antelopejs-tsc",
     "format": "oxfmt .",
     "lint:fix": "oxlint --fix",
     "lint": "oxlint",
@@ -39,7 +41,7 @@
     "test:external": "pnpm run build && pnpm run test:external:run",
     "test:external:run": "PG_TEST_MODE=external ajs module test --timeout 30000 . $(for file in dist/test-external/*.test.js; do printf -- '-f %s ' \"$file\"; done)",
     "test:unit": "pnpm run build && mocha \"dist/test/unit/**/*.spec.js\" --timeout 30000",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "antelopejs-tsc --noEmit",
     "format:check": "oxfmt --check .",
     "knip": "knip",
     "prepare": "node -e \"const{existsSync}=require('fs'),{spawnSync}=require('child_process');const env=Object.assign({},process.env,{GIT_DIR:'.git',GIT_WORK_TREE:'.'});const run=(command,stdio)=>spawnSync(command,{env,stdio,shell:true}).status;if(existsSync('.git')&&run('git rev-parse --git-dir','ignore')===0&&run('lefthook version','ignore')===0)process.exitCode=run('lefthook install','inherit')\"",
