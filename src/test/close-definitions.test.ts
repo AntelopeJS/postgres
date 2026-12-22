@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   Schema,
   type SchemaDefinition,
@@ -27,6 +28,8 @@ import {
 
 const CLOSE_DEFINITIONS = 6;
 const CLOSE_ROUNDS = 5;
+/** Long enough for a second process to have found the index lock held. */
+const LOCK_TRIED_MS = 100;
 
 const UNIQUE_SKU: SchemaDefinition = {
   items: { fields: FIELDS, indexes: { sku: { unique: true } } },
@@ -139,6 +142,33 @@ describe("definitions of one schema that follow each other closely", () => {
     expect(indexes.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
     expect(indexes.every((index) => index.valid)).to.equal(true);
   });
+
+  const PRICED: SchemaDefinition = {
+    items: { fields: FIELDS, indexes: { price: {} } },
+  };
+  for (const [order, first, second] of [
+    ["the older", PRICED, DEFINITION],
+    ["the newer", DEFINITION, PRICED],
+  ] as const) {
+    it(`builds every index of two processes when ${order} definition takes the lock first`, async () => {
+      const schemaId = "indexes_close_processes";
+      await Reset(schemaId);
+      await Sync(schemaId, UNINDEXED);
+      const writes = await HoldWrites(schemaId);
+      const holder = Sync(schemaId, first);
+      await WaitUntil(async () => (await Catalog(schemaId)).length > 0);
+      const waiter = Sync(schemaId, second);
+      await delay(LOCK_TRIED_MS);
+      await ReleaseWrites(writes);
+      await Promise.all([holder, waiter]);
+
+      const indexes = await Catalog(schemaId);
+      expect(indexes.map((index) => index.name)).to.deep.equal(
+        DECLARED_INDEXES,
+      );
+      expect(indexes.every((index) => index.valid)).to.equal(true);
+    });
+  }
 
   it("builds the indexes of a definition sent while the build of the one before it fails", async () => {
     const schemaId = "indexes_close_after_failure";

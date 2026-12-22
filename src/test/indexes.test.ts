@@ -279,7 +279,7 @@ describe("the background index phase", () => {
     expect(during.crossInstance).to.have.lengthOf(INSTANCES.length);
   });
 
-  it("does not make a second init wait for the builds of the first", async () => {
+  it("converges the tables of a second init while the builds of the first still run", async () => {
     const schemaId = "indexes_second_init";
     await Reset(schemaId);
     await Sync(schemaId, UNINDEXED);
@@ -290,11 +290,11 @@ describe("the background index phase", () => {
     const first = Track(BuildIndexes(schemaId, plans));
     await WaitUntil(async () => (await Catalog(schemaId)).length > 0);
     await ConvergeTables(schemaId, DEFINITION, model);
-    await BuildIndexes(schemaId, plans);
+    const second = BuildIndexes(schemaId, plans);
     expect(first.isSettled).to.equal(false);
 
     await ReleaseWrites(writes);
-    await first.done;
+    await Promise.all([first.done, second]);
     const indexes = await Catalog(schemaId);
     expect(indexes.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
     expect(indexes.every((index) => index.valid)).to.equal(true);

@@ -1,4 +1,5 @@
 import { DatabaseError, type Pool, type PoolClient } from "pg";
+import { setTimeout as delay } from "node:timers/promises";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../logger";
@@ -38,6 +39,10 @@ const BACKEND_PID_SQL = "SELECT pg_backend_pid() AS pid";
 const UNLIMITED_SESSION_STATEMENT_TIMEOUT = "SET statement_timeout = 0";
 const RESTORE_SESSION_STATEMENT_TIMEOUT = "RESET statement_timeout";
 
+/** The pause before a lock another process holds is tried again; it doubles up to the longest. */
+const FIRST_PAUSE_MS = 10;
+const LONGEST_PAUSE_MS = 500;
+
 interface LockRow {
   locked: boolean;
 }
@@ -46,10 +51,14 @@ interface PidRow {
   pid: number;
 }
 
-/** A background index phase, queued or running: its backend once it has one, and whether to stop. */
+/**
+ * A background index phase, queued or running: its backend while it has one, whether to stop, and
+ * whether to keep the indexes its definition lacks, since another process may run a newer one.
+ */
 interface IndexBuild {
   pid: number;
   isStopping: boolean;
+  keepsUndeclared: boolean;
 }
 
 /** What converging a schema's tables changes, and what it declined to change. */
@@ -374,11 +383,14 @@ async function PlanIndexPhase(
   client: PoolClient,
   schemaName: string,
   plans: readonly TablePlan[],
+  keepsUndeclared: boolean,
 ): Promise<string[]> {
   const statements: string[] = [];
   for (const plan of plans) {
     const actual = await ReadTable(client, schemaName, plan.table);
-    statements.push(...PlanIndexStatements(schemaName, plan, actual));
+    statements.push(
+      ...PlanIndexStatements(schemaName, plan, actual, keepsUndeclared),
+    );
   }
   return statements;
 }
@@ -406,22 +418,29 @@ async function TryIndexesLock(
   return result.rows[0].locked;
 }
 
-/** Converges the indexes under the schema's indexes lock, or does nothing when another holds it. */
+/** Converges the indexes under the schema's indexes lock, or answers false when another holds it. */
 async function BuildIndexesLocked(
   client: PoolClient,
   build: IndexBuild,
   schemaName: string,
   plans: readonly TablePlan[],
-): Promise<void> {
+): Promise<boolean> {
   const key = LockKey(INDEXES_LOCK_NAMESPACE, schemaName);
   await client.query(UNLIMITED_SESSION_STATEMENT_TIMEOUT);
-  if (await TryIndexesLock(client, key)) {
-    const statements = await PlanIndexPhase(client, schemaName, plans);
+  const isLocked = await TryIndexesLock(client, key);
+  if (isLocked) {
+    const statements = await PlanIndexPhase(
+      client,
+      schemaName,
+      plans,
+      build.keepsUndeclared,
+    );
     await RunIndexStatements(client, build, schemaName, statements);
     await client.query(INDEXES_UNLOCK_SQL, key);
     ReportIndexBuilds(schemaName, statements.length);
   }
   await client.query(RESTORE_SESSION_STATEMENT_TIMEOUT);
+  return isLocked;
 }
 
 function AsError(cause: unknown): Error {
@@ -434,40 +453,54 @@ async function BackendPid(client: PoolClient): Promise<number> {
 }
 
 /**
- * Runs the index phase on a client of its own; a failure destroys the client, which releases the
+ * Runs the index phase on a client of its own, answering false when it has to be tried again
+ * because another process holds the lock; a failure destroys the client, which releases the
  * session lock with it. A build shutdown stopped settles quietly, and is repaired by the next one.
  */
 async function RunIndexPhase(
   build: IndexBuild,
   schemaName: string,
   plans: readonly TablePlan[],
-): Promise<void> {
+): Promise<boolean> {
   const client = await AcquireClient();
+  let isDone: boolean;
   try {
     build.pid = await BackendPid(client);
-    await BuildIndexesLocked(client, build, schemaName, plans);
+    isDone = await BuildIndexesLocked(client, build, schemaName, plans);
   } catch (err) {
     client.release(AsError(err));
     if (build.isStopping) {
-      return;
+      return true;
     }
     throw err;
+  } finally {
+    build.pid = 0;
   }
   client.release();
+  return isDone;
 }
 
-/** Runs the index phase once the one queued before it settled, unless shutdown came first. */
+/**
+ * Runs the index phase once the one queued before it settled, unless shutdown came first. While
+ * another process holds the lock it pauses, with no client, and tries again.
+ */
 async function RunQueuedIndexPhase(
   schemaName: string,
   plans: readonly TablePlan[],
   previous: Promise<void> | undefined,
 ): Promise<void> {
-  const build: IndexBuild = { pid: 0, isStopping: false };
+  const build = { pid: 0, isStopping: false, keepsUndeclared: false };
   indexBuilds.add(build);
   try {
     await previous;
-    if (!build.isStopping) {
-      await RunIndexPhase(build, schemaName, plans);
+    let pause = FIRST_PAUSE_MS;
+    while (
+      !build.isStopping &&
+      !(await RunIndexPhase(build, schemaName, plans))
+    ) {
+      build.keepsUndeclared = true;
+      await delay(pause);
+      pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
     }
   } finally {
     indexBuilds.delete(build);
@@ -483,17 +516,16 @@ async function RunQueuedIndexPhase(
  *
  * Every index is built with `CREATE INDEX CONCURRENTLY`, so writes keep flowing while it builds,
  * and an index a failed build left `INVALID` is dropped and built again. The phase is serialized
- * across processes by a session advisory lock per schema, taken with a single
- * `pg_try_advisory_lock`: when another process holds it, that process is already converging the
- * same indexes and this phase does nothing. It is never awaited, because a backend blocked in
- * `pg_advisory_lock` holds a snapshot the holder's `CREATE INDEX CONCURRENTLY` would wait out. The
- * lock is held on a dedicated client with no statement timeout, since a build lasts as long as the
- * table is large; that client is destroyed on failure and its backend cancelled on disconnect, so
- * neither leaves the lock held.
+ * across processes by a session advisory lock per schema, taken with `pg_try_advisory_lock`: while
+ * another process holds it, this phase tries again, then builds what its own definition still
+ * lacks. It never waits inside PostgreSQL, because a backend blocked in `pg_advisory_lock` holds a
+ * snapshot the holder's `CREATE INDEX CONCURRENTLY` would wait out. The lock is held on a dedicated
+ * client with no statement timeout, since a build lasts as long as the table is large; that client
+ * is destroyed on failure and its backend cancelled on disconnect, so neither leaves the lock held.
  *
  * The lock cannot tell this process's own phases from another's, so a schema defined again passes
  * the phase of its earlier definition as `previous`, and this one runs after it, whatever its
- * outcome, instead of finding the lock held and dropping the newer plans.
+ * outcome: the phases of one process keep the order of its definitions.
  */
 export function BuildIndexes(
   schemaId: string,
