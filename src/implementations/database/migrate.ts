@@ -46,9 +46,8 @@ interface PidRow {
   pid: number;
 }
 
-/** A background index phase: the client holding its lock, its backend, and whether to stop. */
+/** A background index phase, queued or running: its backend once it has one, and whether to stop. */
 interface IndexBuild {
-  readonly client: PoolClient;
   pid: number;
   isStopping: boolean;
 }
@@ -315,6 +314,7 @@ function LockKey(namespace: string, schemaName: string): string[] {
 function ConvergeTablesLocked(
   schemaName: string,
   plans: readonly TablePlan[],
+  isCurrent: () => boolean,
 ): Promise<void> {
   const baseline = SeedStatements(schemaName).length;
   return InTransaction(schemaName, async (client) => {
@@ -322,6 +322,9 @@ function ConvergeTablesLocked(
       TABLES_LOCK_SQL,
       LockKey(TABLES_LOCK_NAMESPACE, schemaName),
     );
+    if (!isCurrent()) {
+      return;
+    }
     const mode = GetOptions().migrations;
     const changes = await PlanSchema(client, schemaName, plans, mode);
     await RunEach(client, schemaName, changes.statements);
@@ -347,16 +350,23 @@ function ConvergeTablesLocked(
  * this adapter — created an object between the introspection and the DDL, which makes the diff
  * stale rather than the statements retryable, so the whole convergence is what gets attempted
  * again.
+ *
+ * Definitions of one schema sent close together reach the lock in any order. `isCurrent` is asked
+ * once the lock is held, and a definition replaced by then applies nothing: under `destructive` it
+ * would drop the columns its replacement has just added.
  */
 export async function ConvergeTables(
   schemaId: string,
   schema: SchemaDefinition,
   model: SchemaModel,
+  isCurrent: () => boolean = () => true,
 ): Promise<TablePlan[]> {
   const schemaName = SchemaName(schemaId);
   const plans = BuildSchemaPlan(schema, model);
   await EnsureRegistry();
-  await RetryOnDuplicateObject(() => ConvergeTablesLocked(schemaName, plans));
+  await RetryOnDuplicateObject(() =>
+    ConvergeTablesLocked(schemaName, plans, isCurrent),
+  );
   return plans;
 }
 
@@ -375,6 +385,7 @@ async function PlanIndexPhase(
 
 /** Runs the index statements one by one, stopping between two when shutdown asked it to. */
 async function RunIndexStatements(
+  client: PoolClient,
   build: IndexBuild,
   schemaName: string,
   statements: readonly string[],
@@ -383,7 +394,7 @@ async function RunIndexStatements(
     if (build.isStopping) {
       throw INDEX_BUILD_STOPPED;
     }
-    await RunEach(build.client, schemaName, [statement]);
+    await RunEach(client, schemaName, [statement]);
   }
 }
 
@@ -397,16 +408,16 @@ async function TryIndexesLock(
 
 /** Converges the indexes under the schema's indexes lock, or does nothing when another holds it. */
 async function BuildIndexesLocked(
+  client: PoolClient,
   build: IndexBuild,
   schemaName: string,
   plans: readonly TablePlan[],
 ): Promise<void> {
-  const { client } = build;
   const key = LockKey(INDEXES_LOCK_NAMESPACE, schemaName);
   await client.query(UNLIMITED_SESSION_STATEMENT_TIMEOUT);
   if (await TryIndexesLock(client, key)) {
     const statements = await PlanIndexPhase(client, schemaName, plans);
-    await RunIndexStatements(build, schemaName, statements);
+    await RunIndexStatements(client, build, schemaName, statements);
     await client.query(INDEXES_UNLOCK_SQL, key);
     ReportIndexBuilds(schemaName, statements.length);
   }
@@ -427,25 +438,40 @@ async function BackendPid(client: PoolClient): Promise<number> {
  * session lock with it. A build shutdown stopped settles quietly, and is repaired by the next one.
  */
 async function RunIndexPhase(
+  build: IndexBuild,
   schemaName: string,
   plans: readonly TablePlan[],
 ): Promise<void> {
   const client = await AcquireClient();
-  const build: IndexBuild = { client, pid: 0, isStopping: false };
-  indexBuilds.add(build);
   try {
     build.pid = await BackendPid(client);
-    await BuildIndexesLocked(build, schemaName, plans);
+    await BuildIndexesLocked(client, build, schemaName, plans);
   } catch (err) {
     client.release(AsError(err));
     if (build.isStopping) {
       return;
     }
     throw err;
+  }
+  client.release();
+}
+
+/** Runs the index phase once the one queued before it settled, unless shutdown came first. */
+async function RunQueuedIndexPhase(
+  schemaName: string,
+  plans: readonly TablePlan[],
+  previous: Promise<void> | undefined,
+): Promise<void> {
+  const build: IndexBuild = { pid: 0, isStopping: false };
+  indexBuilds.add(build);
+  try {
+    await previous;
+    if (!build.isStopping) {
+      await RunIndexPhase(build, schemaName, plans);
+    }
   } finally {
     indexBuilds.delete(build);
   }
-  client.release();
 }
 
 /**
@@ -464,18 +490,25 @@ async function RunIndexPhase(
  * lock is held on a dedicated client with no statement timeout, since a build lasts as long as the
  * table is large; that client is destroyed on failure and its backend cancelled on disconnect, so
  * neither leaves the lock held.
+ *
+ * The lock cannot tell this process's own phases from another's, so a schema defined again passes
+ * the phase of its earlier definition as `previous`, and this one runs after it, whatever its
+ * outcome, instead of finding the lock held and dropping the newer plans.
  */
 export function BuildIndexes(
   schemaId: string,
   plans: readonly TablePlan[],
+  previous?: Promise<void>,
 ): Promise<void> {
   const schemaName = SchemaName(schemaId);
-  const phase = RunIndexPhase(schemaName, plans).catch((err: unknown) => {
-    Logger.Error(
-      `Building the indexes of schema '${schemaName}' failed; the next registration retries it`,
-      err,
-    );
-  });
+  const phase = RunQueuedIndexPhase(schemaName, plans, previous).catch(
+    (err: unknown) => {
+      Logger.Error(
+        `Building the indexes of schema '${schemaName}' failed; the next registration retries it`,
+        err,
+      );
+    },
+  );
   indexPhases.add(phase);
   void phase.finally(() => indexPhases.delete(phase));
   return phase;

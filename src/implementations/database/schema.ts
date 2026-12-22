@@ -101,6 +101,11 @@ async function InitializeExternal(
 /**
  * Parses the schema and converges its tables; the secondary indexes then converge in the
  * background, tracked in `indexing`, so the readiness gate never waits on an index build.
+ *
+ * Definitions of one schema may follow each other faster than they converge. Only the last one
+ * registered converges anything from the moment it is registered, and its index phase runs after
+ * the one an earlier definition already started. `indexing` therefore outlives `unregister`: a
+ * schema unregistered and defined again still has that earlier phase to wait for.
  */
 async function initialize(schemaId: string, schema: SchemaDefinition) {
   const model = ParseSchema(schemaId, schema);
@@ -110,8 +115,12 @@ async function initialize(schemaId: string, schema: SchemaDefinition) {
   }
   schemaModels.set(schemaId, model);
   scanNotices.set(schemaId, SchemaScanNotices(schemaId, schema, model));
-  const plans = await ConvergeTables(schemaId, schema, model);
-  indexing.set(schemaId, BuildIndexes(schemaId, plans));
+  const isCurrent = () => schemaModels.get(schemaId) === model;
+  const plans = await ConvergeTables(schemaId, schema, model, isCurrent);
+  if (!isCurrent()) {
+    return;
+  }
+  indexing.set(schemaId, BuildIndexes(schemaId, plans, indexing.get(schemaId)));
   guardedWrites.delete(schemaId);
   if (DeclaresUniqueIndex(schema)) {
     guardedWrites.add(schemaId);
@@ -168,7 +177,6 @@ export const Schemas = {
     schemaModels.delete(schemaId);
     scanNotices.delete(schemaId);
     ready.delete(schemaId);
-    indexing.delete(schemaId);
     guardedWrites.delete(schemaId);
   },
 };
