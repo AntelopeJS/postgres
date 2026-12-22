@@ -14,6 +14,15 @@ import { OUTPUT_COLUMN, type TableOrigin } from "./relation";
 import { DEFAULT_INSTANCE_ID, OptionsOf, type QueryStage } from "./utils";
 import { GetOptions, type ResolvedOptions } from "../../config";
 import { EnsureListening, SubscribeToChanges } from "./listener";
+import {
+  CanHaveLost,
+  type FencedFeed,
+  Horizon,
+  type LogHorizon,
+  ReadParams,
+  RecordPoll,
+  UnreadSql,
+} from "./feed-fence";
 import { Query, RegisterBeforeDisconnect } from "../../connection";
 import {
   CompileFeed,
@@ -34,7 +43,6 @@ import {
   SCHEMA_COLUMN,
   SEQ_COLUMN,
   TABLE_COLUMN,
-  TXID_COLUMN,
 } from "./changes";
 import { IsString } from "./guards";
 
@@ -56,6 +64,7 @@ interface PollRow {
   scanned_to: string | null;
   scanned_count: number;
   events: LoggedEvent[];
+  horizon: LogHorizon;
 }
 
 /** What a feed watches: the physical names the trigger wrote, and the instance it is scoped to. */
@@ -87,11 +96,15 @@ const NO_EVENTS = "0";
 
 const OUTPUT = QuoteIdentifier(OUTPUT_COLUMN);
 
-/** The settled slice of a batch, which the laterals and the presence guard both address. */
-const EVENT_CTE = QuoteIdentifier("settled");
+/** The rows of one batch, which the laterals and the presence guard both address. */
+const EVENT_CTE = QuoteIdentifier("candidate");
 const EVENT = QuoteIdentifier("ev");
 
 const INSTANCE_PARAM = 3;
+
+const EPOCH_AND_HIGH_WATER = `pg_postmaster_start_time() AS "epoch",
+  (SELECT ${HIGH_WATER_COLUMN} FROM ${REAPED}
+    WHERE ${EPOCH_COLUMN} = pg_postmaster_start_time()) AS "high_water"`;
 
 const POLL_FAILED =
   "a PostgreSQL change feed's poll failed and will be retried";
@@ -117,7 +130,7 @@ export type FeedReader = (
  * and take compatible arguments, so swapping them still typechecks and does the wrong thing.
  *
  * Production supplies none of it. A spec supplies all of it, which is what lets the watermark, the
- * `xmin` gate, the lag ending and the restart ending be stated without a server — and they have to
+ * read rows, the lag ending and the restart ending be stated without a server — and they have to
  * be stated somewhere, because **the conformance suite reaches none of them**.
  */
 export interface FeedEnvironment {
@@ -140,17 +153,16 @@ interface FeedGap {
   readonly to: bigint;
 }
 
-interface FeedState {
+interface FeedState extends FencedFeed {
   chain: Promise<unknown>;
   target?: FeedTarget;
   plan?: FeedPlan;
-  watermark: bigint;
+  fenceDueAt: number;
   epoch?: number;
   buffer: Changes<unknown>[];
   end?: FeedEnd;
   wake?: () => void;
   woken: boolean;
-  full: boolean;
   ending: Promise<void>;
   endNow: () => void;
   env: FeedEnvironment;
@@ -197,33 +209,31 @@ function Admitted(side: string): string {
 
 /**
  * The log read, the lag check and the restart check, in one round trip.
- * `LIMIT` bounds rows *scanned*, the `xmin` gate admits only settled ones, the high-water is epoch-scoped.
+ * `LIMIT` bounds rows *scanned*, and the high-water is epoch-scoped. Two events of one row keep their
+ * order: a snapshot that sees the later writer also sees the earlier one, whose lock it waited for.
  */
-function PollSql(plan: FeedPlan, instanced: boolean, limit: number): string {
+function PollSql(
+  { plan, target, read }: OpenFeed,
+  limit: number,
+  fencing: boolean,
+): string {
   const first = plan.params.length;
+  const instanced = target.instance !== CROSS_INSTANCE;
   const scope = instanced
     ? ` AND ${LOG}.${LOG_INSTANCE_COLUMN} = $${first + INSTANCE_PARAM}`
     : "";
-  const watermark = `$${first + (instanced ? 4 : 3)}`;
-  return `WITH "candidate" AS (
+  const watermark = first + (instanced ? 4 : 3);
+  return `WITH ${EVENT_CTE} AS (
   SELECT ${LOG}.${SEQ_COLUMN} AS ${SEQ_COLUMN},
-         ${LOG}.${TXID_COLUMN} AS ${TXID_COLUMN},
          ${LOG}.${OP_COLUMN} AS ${OP_COLUMN},
          ${LOG}.${OLD_ROW_COLUMN} AS ${OLD_ROW_COLUMN},
          ${LOG}.${NEW_ROW_COLUMN} AS ${NEW_ROW_COLUMN}
     FROM ${LOG}
    WHERE ${LOG}.${SCHEMA_COLUMN} = $${first + 1} AND ${LOG}.${TABLE_COLUMN} = $${first + 2}${scope}
-     AND ${LOG}.${SEQ_COLUMN} > ${watermark}::bigint
+     AND ${LOG}.${SEQ_COLUMN} > $${watermark}::bigint
+     AND ${UnreadSql(read, watermark + 1)}
    ORDER BY ${LOG}.${SEQ_COLUMN}
    LIMIT ${limit}
-),
-"boundary" AS (
-  SELECT min(${SEQ_COLUMN}) AS "stop" FROM "candidate"
-   WHERE ${TXID_COLUMN} >= pg_snapshot_xmin(pg_current_snapshot())
-),
-${EVENT_CTE} AS (
-  SELECT "candidate".* FROM "candidate", "boundary"
-   WHERE "boundary"."stop" IS NULL OR "candidate".${SEQ_COLUMN} < "boundary"."stop"
 ),
 "scanned" AS (
   SELECT ${EVENT}.${SEQ_COLUMN} AS ${SEQ_COLUMN},
@@ -235,30 +245,21 @@ ${EVENT_CTE} AS (
     LEFT JOIN LATERAL (${plan.newSide}) AS "n" ON true
 )
 SELECT
-  pg_postmaster_start_time() AS "epoch",
-  (SELECT ${HIGH_WATER_COLUMN} FROM ${REAPED}
-    WHERE ${EPOCH_COLUMN} = pg_postmaster_start_time()) AS "high_water",
+  ${EPOCH_AND_HIGH_WATER},
   (SELECT max(${SEQ_COLUMN})::text FROM "scanned") AS "scanned_to",
   (SELECT count(*)::int FROM "scanned") AS "scanned_count",
   COALESCE((SELECT jsonb_agg(jsonb_build_object(
       'op', "x".${OP_COLUMN}, 'old', "x"."old", 'new', "x"."new")
       ORDER BY "x".${SEQ_COLUMN})
     FROM "scanned" "x"
-   WHERE ${Admitted('"x"."old"')} OR ${Admitted('"x"."new"')}), '[]'::jsonb) AS "events"`;
+   WHERE ${Admitted('"x"."old"')} OR ${Admitted('"x"."new"')}), '[]'::jsonb) AS "events",
+  ${Horizon(fencing)} AS "horizon"`;
 }
 
-/**
- * The `seq` a feed opens above: what happens next, with an open writer able to repeat what just did.
- * Both terms are needed — an emptied log has no row, and the high-water is the only floor left.
- */
 const OPEN_SQL = `SELECT
-  pg_postmaster_start_time() AS "epoch",
-  GREATEST(
-    (SELECT COALESCE(max(${SEQ_COLUMN}), ${NO_EVENTS}) FROM ${LOG}
-      WHERE ${TXID_COLUMN} < pg_snapshot_xmin(pg_current_snapshot())),
-    (SELECT ${HIGH_WATER_COLUMN} FROM ${REAPED}
-      WHERE ${EPOCH_COLUMN} = pg_postmaster_start_time())
-  )::text AS "scanned_to"`;
+  ${EPOCH_AND_HIGH_WATER},
+  (SELECT max(${SEQ_COLUMN})::text FROM ${LOG}) AS "scanned_to",
+  ${Horizon(false)} AS "horizon"`;
 
 function Named(target: FeedTarget): string {
   return `${target.schemaId}.${target.tableId}`;
@@ -285,6 +286,8 @@ function Registered(reqId: number, env?: FeedEnvironment): FeedState {
   const state: FeedState = {
     chain: Promise.resolve(),
     watermark: 0n,
+    read: [],
+    fenceDueAt: 0,
     buffer: [],
     woken: false,
     full: false,
@@ -382,14 +385,20 @@ function Delivered(event: LoggedEvent, type: SqlType): Changes<unknown> {
   return change;
 }
 
-function PollParams(target: FeedTarget, watermark: bigint): unknown[] {
+function PollParams({ target, watermark, read }: OpenFeed): unknown[] {
   const scope = target.instance === CROSS_INSTANCE ? [] : [target.instance];
-  return [target.schemaName, target.tableName, ...scope, watermark.toString()];
+  return [
+    target.schemaName,
+    target.tableName,
+    ...scope,
+    watermark.toString(),
+    ...ReadParams(read),
+  ];
 }
 
 /**
- * One poll: read what settled, check nothing was lost, and buffer what arrived.
- * The watermark advances to the highest `seq` *scanned*, so a batch admitting nothing still moves it.
+ * One poll: read what was committed, check nothing was lost, and buffer what arrived.
+ * It records every row *scanned*, so a batch admitting nothing still moves the feed.
  */
 async function Poll(
   reqId: number,
@@ -397,9 +406,11 @@ async function Poll(
   options: ResolvedOptions,
 ): Promise<void> {
   const { target, plan } = state;
+  const startedAt = performance.now();
+  const isFenceDue = startedAt >= state.fenceDueAt;
   const result = await state.env.read(
-    PollSql(plan, target.instance !== CROSS_INSTANCE, options.changeBatchSize),
-    [...plan.params, ...PollParams(target, state.watermark)],
+    PollSql(state, options.changeBatchSize, isFenceDue),
+    [...plan.params, ...PollParams(state)],
   );
   const row = result.rows[0];
   if (row.epoch.getTime() !== state.epoch) {
@@ -407,7 +418,7 @@ async function Poll(
     return;
   }
   const reaped = row.high_water === null ? undefined : BigInt(row.high_water);
-  if (reaped !== undefined && state.watermark < reaped) {
+  if (reaped !== undefined && CanHaveLost(state, row.horizon, reaped)) {
     const gap = { from: state.watermark + 1n, to: reaped };
     Retire(reqId, state, { reason: "lapsed", target, gap });
     return;
@@ -416,9 +427,14 @@ async function Poll(
   for (const event of row.events) {
     state.buffer.push(Delivered(event, plan.type));
   }
-  if (row.scanned_to !== null) {
-    state.watermark = BigInt(row.scanned_to);
+  RecordPoll(state, row.horizon, ScannedTo(row));
+  if (isFenceDue) {
+    state.fenceDueAt = startedAt + options.changePollIntervalMs;
   }
+}
+
+function ScannedTo(row: PollRow): bigint | undefined {
+  return row.scanned_to === null ? undefined : BigInt(row.scanned_to);
 }
 
 const ROOT_LENGTH = 3;
@@ -452,8 +468,8 @@ function TargetOf(stages: QueryStage[]): FeedTarget {
 }
 
 /**
- * Opens the feed: install the triggers, take a watermark, and start listening.
- * The watermark spans the whole log and is `xmin`-gated; the listener is awaited, not backgrounded.
+ * Opens the feed: install the triggers, take a snapshot, and start listening.
+ * What the snapshot sees counts as read; the listener is awaited, not backgrounded.
  */
 async function Open(state: FeedState, stages: QueryStage[]): Promise<void> {
   const target = TargetOf(stages);
@@ -472,8 +488,10 @@ async function Open(state: FeedState, stages: QueryStage[]): Promise<void> {
   const opened = await state.env.read(OPEN_SQL, []);
   state.target = target;
   state.plan = plan;
-  state.epoch = opened.rows[0].epoch.getTime();
-  state.watermark = BigInt(opened.rows[0].scanned_to ?? NO_EVENTS);
+  const row = opened.rows[0];
+  state.epoch = row.epoch.getTime();
+  state.watermark = BigInt(row.high_water ?? NO_EVENTS);
+  RecordPoll(state, row.horizon, ScannedTo(row));
   await state.env.listen();
 }
 
