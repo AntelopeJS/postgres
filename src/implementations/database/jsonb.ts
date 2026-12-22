@@ -94,10 +94,10 @@ export function WalkColumn(alias: string, name: string): string {
  * nested query the caller never ordered — and never where a walk decided one.
  *
  * `distinct` dedups the elements, which is what a group's sub-stream asks for after a `distinct`
- * stage, and `kept` holds the conditions of its `filter` stages, as {@link Filtered} takes them. A
- * filter that keeps no row of a group is what the `COALESCE` answers there.
+ * stage, and `kept` narrows the rows, as {@link Filtered} does. A group itself is never empty, but a
+ * filter can keep none of its rows, which the `COALESCE` then answers.
  *
- * The two channels are mutually exclusive, and the assertion is what says so at the one place that
+ * An order and a dedup are mutually exclusive, and the assertion is what says so at the one place that
  * can: `jsonb_agg(DISTINCT x ORDER BY y)` requires `y` to appear in the argument list, so a caller
  * ordering by anything else is `42P10` rather than a wrong answer. Nothing asks for both — a
  * sub-stream refuses `orderBy` outright, and a nested query never dedups here.

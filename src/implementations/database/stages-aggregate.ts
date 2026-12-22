@@ -48,7 +48,7 @@ const DEDUPED = "DISTINCT ";
  * channel rather than a string the caller assembles so that {@link Applied} stays the one owner of
  * an aggregate call's `DISTINCT ` prefix. `min` and `max` take it harmlessly — a
  * dedup cannot move an extremum — which is what lets the fold pass it uniformly rather than per
- * aggregate. `kept` holds the conditions of the sub-stream's filters, as {@link Filtered} takes them.
+ * aggregate.
  */
 export type Aggregation = (
   operand: Compiled,

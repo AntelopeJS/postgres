@@ -49,8 +49,7 @@ import { IsString } from "./guards";
  * only the terminal that follows it can spell the `DISTINCT`, and which spelling that is differs
  * per terminal.
  *
- * `kept` holds the conditions of the filters so far, each one already parenthesised, and is
- * pending for the same reason: the terminal spells them as the `FILTER` of its aggregate.
+ * `kept`, the conditions of the filters so far, is pending for the same reason.
  */
 interface SubStream {
   source: RowSource;
@@ -95,10 +94,6 @@ const MapSubStream: SubStreamStage = (state, stage, context) => {
   return Revalued(state, RequireOperand(body, stage, FIRST_OPERAND));
 };
 
-/**
- * Refused after a `distinct`: a `FILTER` drops rows before its aggregate dedups them, where the
- * caller asked to test the values that are left once they are deduped.
- */
 const FilterSubStream: SubStreamStage = (state, stage, context) => {
   assert(
     !state.distinct,
@@ -108,7 +103,7 @@ const FilterSubStream: SubStreamStage = (state, stage, context) => {
     state.source,
   ]);
   const test = Predicate(RequireOperand(body, stage, FIRST_OPERAND));
-  return { ...state, kept: [...state.kept, `(${test.sql})`] };
+  return { ...state, kept: [...state.kept, test.sql] };
 };
 
 const DistinctSubStream: SubStreamStage = (state, stage) => {
@@ -220,11 +215,10 @@ function StepSubStream(
   return handler(state, stage, context);
 }
 
-/** The stages that leave a sub-stream one element per row they keep. */
 const ROW_STAGES: ReadonlySet<string> = new Set([MAP, FILTER]);
 
-/** The stages that decide the answer: a field-less `count` of rows reads no `map` after the last `filter`. */
-function DecidingStages(stages: QueryStage[]): QueryStage[] {
+/** Drops each `map` whose value nothing reads: those between the last `filter` and a field-less `count`. */
+function WithoutUnreadMaps(stages: QueryStage[]): QueryStage[] {
   const last = stages.at(-1);
   if (last?.stage !== COUNT || NamedField(last) !== undefined) {
     return stages;
@@ -252,7 +246,7 @@ function DecidingStages(stages: QueryStage[]): QueryStage[] {
  *
  * **A field-less `count` decodes no `map` that no `filter` follows**, which is the same rule
  * applied to the stages rather than to the seed. {@link SUB_STREAM_STAGES} is where the reason its
- * answer does not depend on them is written down; folding anyway would decode a mapper body, bind
+ * answer does not depend on them is written down; folding them anyway would decode a mapper body, bind
  * its constants, and then discard the text holding them — leaving the statement binding a `$n` no
  * fragment references, which fails the bind `relation.ts:AbsorbOrder` names. A body this compiler
  * could not
@@ -276,7 +270,7 @@ export function SubStreamProvider(
     kept: [],
   };
   return (stages) => {
-    const folded = DecidingStages(stages).reduce<SubStream | Compiled>(
+    const folded = WithoutUnreadMaps(stages).reduce<SubStream | Compiled>(
       (state, stage) => StepSubStream(state, stage, context),
       seed,
     );

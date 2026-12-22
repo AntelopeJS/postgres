@@ -307,7 +307,7 @@ describe("what a sub-stream refuses", () => {
     });
   }
 
-  it("refuses a filter after a distinct, which a FILTER would run too early", () => {
+  it("refuses a filter after a distinct, whose dedup only the terminal spells", () => {
     expect(() =>
       SubValue((stream) => stream.distinct("age").filter((age) => age.gt(1))),
     ).to.throw(

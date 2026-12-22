@@ -9,7 +9,7 @@ import { WaitForIndexes } from "../implementations/database/schema";
 
 interface Visit {
   _id: string;
-  city: string;
+  city: City;
   value?: number;
   ok?: boolean;
   kind?: string;
@@ -22,7 +22,9 @@ interface Tables {
 
 const SCHEMA_ID = "group_filter";
 const INSTANCE = "one";
-const CITIES = ["liege", "namur", "ghent"];
+const CITIES = ["liege", "namur", "ghent"] as const;
+
+type City = (typeof CITIES)[number];
 
 const DEFINITION: SchemaDefinition = {
   visits: {
@@ -58,45 +60,44 @@ type Answer = Item | Date | null | Item[];
 interface Chain {
   name: string;
   build: (rows: Stream<Visit>) => Query<Answer>;
-  /** The answer for each of {@link CITIES}, in that order. */
-  answers: Answer[];
+  answers: Record<City, Answer>;
 }
 
 const CHAINS: Chain[] = [
   {
     name: "count",
     build: (rows) => rows.filter((row) => row.key("ok")).count(),
-    answers: [3, 0, 1],
+    answers: { liege: 3, namur: 0, ghent: 1 },
   },
   {
     name: "count of a field's distinct values",
     build: (rows) => rows.filter((row) => row.key("ok")).count("kind"),
-    answers: [2, 0, 1],
+    answers: { liege: 2, namur: 0, ghent: 1 },
   },
   {
     name: "sum",
     build: (rows) => rows.filter((row) => row.key("ok")).sum("value"),
-    answers: [30, 0, 20],
+    answers: { liege: 30, namur: 0, ghent: 20 },
   },
   {
     name: "avg",
     build: (rows) => rows.filter((row) => row.key("ok")).avg("value"),
-    answers: [15, null, 20],
+    answers: { liege: 15, namur: null, ghent: 20 },
   },
   {
     name: "min",
     build: (rows) => rows.filter((row) => row.key("ok")).min("at"),
-    answers: [EARLY, null, LATE],
+    answers: { liege: EARLY, namur: null, ghent: LATE },
   },
   {
     name: "max",
     build: (rows) => rows.filter((row) => row.key("ok").not()).max("value"),
-    answers: [20, 7, 5],
+    answers: { liege: 20, namur: 7, ghent: 5 },
   },
   {
     name: "distinct",
     build: (rows) => rows.filter((row) => row.key("ok")).distinct("kind"),
-    answers: [["x", "y"], [], ["x"]],
+    answers: { liege: ["x", "y"], namur: [], ghent: ["x"] },
   },
   {
     name: "the sum of a distinct",
@@ -105,13 +106,13 @@ const CHAINS: Chain[] = [
         .filter((row) => row.key("kind").eq("y"))
         .distinct("value")
         .sum(),
-    answers: [20, 7, 0],
+    answers: { liege: 20, namur: 7, ghent: 0 },
   },
   {
     name: "map",
     build: (rows) =>
       rows.filter((row) => row.key("ok")).map((row) => row.key("_id")),
-    answers: [["1", "3", "4"], [], ["8"]],
+    answers: { liege: ["1", "3", "4"], namur: [], ghent: ["8"] },
   },
   {
     name: "the count of a map that binds a value",
@@ -120,7 +121,7 @@ const CHAINS: Chain[] = [
         .filter((row) => row.key("ok"))
         .map((row) => row.key("value").default(1))
         .count(),
-    answers: [3, 0, 1],
+    answers: { liege: 3, namur: 0, ghent: 1 },
   },
   {
     name: "sum, after a map that binds a value",
@@ -132,7 +133,7 @@ const CHAINS: Chain[] = [
         }))
         .filter((row) => row.key("kind").eq("y"))
         .sum("value"),
-    answers: [43, 7, 0],
+    answers: { liege: 43, namur: 7, ghent: 0 },
   },
   {
     name: "map, between two maps",
@@ -141,7 +142,7 @@ const CHAINS: Chain[] = [
         .map((row) => row.key("value").default(3))
         .filter((value) => value.gt(6))
         .map((value) => value.add(1)),
-    answers: [[11, 21, 21], [8], [21]],
+    answers: { liege: [11, 21, 21], namur: [8], ghent: [21] },
   },
   {
     name: "an or, then a second filter",
@@ -150,7 +151,7 @@ const CHAINS: Chain[] = [
         .filter((row) => row.key("kind").eq("x").or(row.key("value").eq(20)))
         .filter((row) => row.key("value").lt(15))
         .map((row) => row.key("_id")),
-    answers: [["1"], ["5"], ["7"]],
+    answers: { liege: ["1"], namur: ["5"], ghent: ["7"] },
   },
   {
     name: "a filter, then an or",
@@ -159,7 +160,7 @@ const CHAINS: Chain[] = [
         .filter((row) => row.key("value").lt(15))
         .filter((row) => row.key("kind").eq("x").or(row.key("value").eq(20)))
         .count(),
-    answers: [1, 1, 1],
+    answers: { liege: 1, namur: 1, ghent: 1 },
   },
 ];
 
@@ -169,8 +170,7 @@ function Visits() {
   return schema.instance(INSTANCE).table("visits");
 }
 
-/** A list in an order of its own, since neither side promises the one it answers in. */
-function Settled(answer: Answer): Answer {
+function SortedList(answer: Answer): Answer {
   return Array.isArray(answer)
     ? answer.sort((a, b) => String(a).localeCompare(String(b)))
     : answer;
@@ -193,16 +193,18 @@ describe("a filter on the rows of a group", () => {
       const groups = await Visits()
         .group("city", (rows, city) => ({ city, answer: build(rows) }))
         .run();
-      const inside = new Map(
-        groups.map(({ city, answer }) => [city, Settled(answer)]),
-      );
       const outside = await Promise.all(
-        CITIES.map((city) =>
-          build(Visits().filter((row) => row.key("city").eq(city))).run(),
-        ),
+        CITIES.map(async (city) => {
+          const rows = Visits().filter((row) => row.key("city").eq(city));
+          return [city, SortedList(await build(rows).run())];
+        }),
       );
-      expect(CITIES.map((city) => inside.get(city))).to.deep.equal(answers);
-      expect(outside.map(Settled)).to.deep.equal(answers);
+      expect(
+        Object.fromEntries(
+          groups.map(({ city, answer }) => [city, SortedList(answer)]),
+        ),
+      ).to.deep.equal(answers);
+      expect(Object.fromEntries(outside)).to.deep.equal(answers);
     });
   }
 
