@@ -12,6 +12,7 @@ import {
   JsonRowSource,
   LoggedColumns,
   NamedField,
+  RecordRowSource,
   type RowSource,
 } from "./row-source";
 
@@ -125,6 +126,8 @@ export interface Relation {
   origin?: TableOrigin;
   /** The source a plain projection renamed — see {@link SetPlainProjection}. */
   projectedFrom?: RowSource;
+  /** The projection, where a `map` built it as a document whose members are known. */
+  mappedRecord?: Compiled;
 }
 
 type RelationSeed = Pick<
@@ -272,6 +275,20 @@ export function ValueRelation(
   });
 }
 
+/** A value-mode relation yielding a document built over the columns of already-rendered FROM text. */
+export function RecordRelation(
+  from: string,
+  alias: string,
+  document: Compiled,
+): Relation {
+  return NewRelation({
+    from,
+    alias,
+    source: new RecordRowSource(document),
+    projection: document,
+  });
+}
+
 /**
  * Moves the relation into value mode, addressing the projection for every later stage.
  *
@@ -283,6 +300,7 @@ export function SetProjection(relation: Relation, value: Compiled): Relation {
   relation.source = new JsonRowSource(value);
   relation.origin = undefined;
   relation.projectedFrom = undefined;
+  relation.mappedRecord = undefined;
   return relation;
 }
 

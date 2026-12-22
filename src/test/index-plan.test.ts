@@ -95,7 +95,7 @@ async function SeedPeople(): Promise<void> {
   await Query(`ANALYZE ${QualifiedName(SchemaName(SCHEMA_ID), "people")}`);
 }
 
-describe("an aggregate over a mapped indexed column", () => {
+describe("an aggregate over a mapped column", () => {
   before(async function () {
     this.timeout(SEED_TIMEOUT_MS);
     await SeedPeople();
@@ -103,6 +103,15 @@ describe("an aggregate over a mapped indexed column", () => {
 
   after(async () => {
     await schema.destroyInstance(INSTANCE).run();
+  });
+
+  it("groups a mapped record on its columns, not on a document built for each row", async () => {
+    const nodes = await PlanNodes(
+      People()
+        .map((doc) => ({ key: [doc.key("name"), doc.key("_id")] }))
+        .group("key", (rows, key) => ({ key, count: rows.count() })),
+    );
+    expect(nodes).to.not.include("Subquery Scan");
   });
 
   it("reads the minimum through the index, not by scanning every row", async () => {
