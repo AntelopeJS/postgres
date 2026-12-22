@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.4.12
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.11...v0.4.12)
+
+### 🔥 Performance
+
+- **lookup:** Find the rows of an array key through the index ([#178](https://github.com/AntelopeJS/postgres/pull/178))
+- **feeds:** Advance a quiet feed's watermark past rows it does not watch ([#179](https://github.com/AntelopeJS/postgres/pull/179))
+
+### 🩹 Fixes
+
+- **feeds:** Deliver every event of overlapping transactions ([#180](https://github.com/AntelopeJS/postgres/pull/180))
+
+### 📦 Build
+
+- Compile with TypeScript 7 and stop publishing the compiled tests ([#177](https://github.com/AntelopeJS/postgres/pull/177))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.12 ([#171](https://github.com/AntelopeJS/postgres/pull/171))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ### Upgrade notes
 
 - `update(fn)` keeps the fields that a computed document does not name ([#172](https://github.com/AntelopeJS/postgres/pull/172)). Up to 0.4.11, when the function returned a document that the database computes, the update set every declared field that the document did not name to `NULL`, and removed every such undeclared field. A document that the row did not hold emptied the whole row.
