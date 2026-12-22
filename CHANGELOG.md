@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.4.12
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.11...v0.4.12)
+
+### 🔥 Performance
+
+- **lookup:** Find the rows of an array key through the index ([#178](https://github.com/AntelopeJS/postgres/pull/178))
+- **feeds:** Advance a quiet feed's watermark past rows it does not watch ([#179](https://github.com/AntelopeJS/postgres/pull/179))
+
+### 🩹 Fixes
+
+- **feeds:** Deliver every event of overlapping transactions ([#180](https://github.com/AntelopeJS/postgres/pull/180))
+
+### 📦 Build
+
+- Compile with TypeScript 7 and stop publishing the compiled tests ([#177](https://github.com/AntelopeJS/postgres/pull/177))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.12 ([#171](https://github.com/AntelopeJS/postgres/pull/171))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ### Upgrade notes
 
 - `lookup` on an array local key now finds its rows through the index over the other key when that key is a text column, `_id` included. The rows it matches are the same. The order of the elements in the looked-up array was never guaranteed, and it can change with this release. A caller that needs an order must sort the array itself.
