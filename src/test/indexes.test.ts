@@ -12,10 +12,8 @@ import { BuildRoot } from "../implementations/database/selection";
 import { DecodingContext } from "../implementations/database/context";
 import { CompileSubquery } from "../implementations/database/subquery";
 import { CompileExpression } from "../implementations/database/expression";
-import {
-  BuildIndexes,
-  ConvergeTables,
-} from "../implementations/database/migrate";
+import { ConvergeTables } from "../implementations/database/migrate";
+import { BuildIndexes } from "../implementations/database/index-phase";
 import {
   QualifiedName,
   SchemaName,

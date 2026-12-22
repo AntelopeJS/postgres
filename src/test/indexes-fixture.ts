@@ -7,10 +7,8 @@ import { Logger } from "../logger";
 import { AcquireClient, Query } from "../connection";
 import { ParseSchema } from "../implementations/database/fields";
 import { QuoteIdentifier } from "../implementations/database/sql";
-import {
-  BuildIndexes,
-  ConvergeTables,
-} from "../implementations/database/migrate";
+import { ConvergeTables } from "../implementations/database/migrate";
+import { BuildIndexes } from "../implementations/database/index-phase";
 import {
   QualifiedName,
   SchemaName,

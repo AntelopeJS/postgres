@@ -9,7 +9,8 @@ import { Logger } from "../../logger";
 import { IsExternal } from "../../config";
 import { DescribeExternalSchema } from "./external-schema";
 import { ServesCrossInstance } from "./ddl";
-import { BuildIndexes, ConvergeTables } from "./migrate";
+import { ConvergeTables } from "./migrate";
+import { BuildIndexes } from "./index-phase";
 import { ParseSchema, type SchemaModel, type TableModel } from "./fields";
 
 /** Told the name a `CROSS_INSTANCE` read scans a table by. */
