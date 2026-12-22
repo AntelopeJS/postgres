@@ -1,5 +1,10 @@
 # Changelog
 
+### Upgrade notes
+
+- `lookup` on an array local key now finds its rows through the index over the other key when that key is a text column, `_id` included. The rows it matches are the same. The order of the elements in the looked-up array was never guaranteed, and it can change with this release. A caller that needs an order must sort the array itself.
+- A change feed no longer loses events when transactions that write the same instance overlap. It could deliver the events of one transaction, then skip those of another that had written earlier and committed later. The same happened to a transaction that was open when the feed opened. A feed now delivers every committed event once. Two things change for a consumer. When a transaction writes first but commits last, its events can arrive after those of the transaction that committed before it, while the events of one row keep their order. An open write transaction no longer delays the events of the others. See [Change feeds](./docs/change-feeds.md#ordering).
+
 ## v0.4.11
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.10...v0.4.11)

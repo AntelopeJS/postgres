@@ -35,11 +35,17 @@ export function Stages(...between: QueryStage[]): QueryStage[] {
   ];
 }
 
+/** A snapshot in which every transaction id below `next` has ended. */
+export const Settled = (next: number) => `${next}:${next}:`;
+
+const FIRST_XID = 100;
+
 interface Answer {
   epoch?: Date;
   high_water?: string | null;
   scanned_to?: string | null;
   events?: LoggedEvent[];
+  next_xid?: number;
 }
 
 interface Asked {
@@ -66,6 +72,7 @@ export function Reader(answers: Answer[]) {
   const read: FeedReader = (sql, params) => {
     asked.push({ sql, params });
     const answer = answers[Math.min(asked.length - 1, answers.length - 1)];
+    const next = answer.next_xid ?? FIRST_XID;
     return Promise.resolve({
       rows: [
         {
@@ -74,6 +81,12 @@ export function Reader(answers: Answer[]) {
           scanned_to: answer.scanned_to ?? null,
           scanned_count: (answer.events ?? []).length,
           events: answer.events ?? [],
+          horizon: {
+            snapshot: Settled(next),
+            next_xid: next.toString(),
+            newest_seq: null,
+            reaper_pass: answer.high_water ?? null,
+          },
         },
       ],
     });

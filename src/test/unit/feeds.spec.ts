@@ -15,6 +15,7 @@ import {
   NewReqId,
   Reader,
   SCHEMA_ID,
+  Settled,
   Stages,
   Step,
   TABLE_ID,
@@ -97,7 +98,7 @@ describe("a change feed's refusals", () => {
 describe("a change feed's watermark", () => {
   it("opens above everything already settled, so it delivers only what happens next", async () => {
     const { read, asked } = Reader([
-      { scanned_to: "42" },
+      { scanned_to: "42", next_xid: 7 },
       { scanned_to: null, events: [] },
     ]);
     await Feed(async (reqId) => {
@@ -105,39 +106,45 @@ describe("a change feed's watermark", () => {
         Step(reqId, read),
         new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
       ]);
-      expect(asked[0].sql).to.contain("GREATEST");
       expect(asked[1].params).to.deep.equal([
         SCHEMA_ID,
         TABLE_ID,
         "default",
         "42",
+        Settled(7),
       ]);
     });
   });
 
   it("opens above the reaper's high-water too, which an emptied log does not carry", async () => {
-    const { read, asked } = Reader([{ scanned_to: "0" }]);
+    const { read, asked } = Reader([{ high_water: "42" }]);
     await Feed(async (reqId) => {
       await Promise.race([
         Step(reqId, read),
         new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
       ]);
-      expect(asked[0].sql).to.contain(`FROM "__antelope"."changes_reaped"`);
+      expect(asked[1].params[3]).to.equal("42");
     });
   });
 
-  it("consumes only transactions that have settled", async () => {
-    const { read, asked } = Reader([{ scanned_to: "1" }, { events: [] }]);
+  it("asks each time for what the snapshot of its last poll did not see", async () => {
+    const { read, asked } = Reader([
+      { scanned_to: "1", next_xid: 7 },
+      {
+        scanned_to: "2",
+        next_xid: 9,
+        events: [{ op: "added", old: ABSENT, new: Side({ _id: "a" }) }],
+      },
+      { events: [] },
+    ]);
     await Feed(async (reqId) => {
+      await Step(reqId, read);
       await Promise.race([
         Step(reqId, read),
         new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
       ]);
-      for (const statement of asked) {
-        expect(statement.sql).to.contain(
-          "pg_snapshot_xmin(pg_current_snapshot())",
-        );
-      }
+      expect(asked[1].params[4]).to.equal(Settled(7));
+      expect(asked[2].params[4]).to.equal(Settled(9));
     });
   });
 
@@ -168,7 +175,7 @@ describe("a change feed's watermark", () => {
         new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
       ]);
       expect(asked[1].sql).to.contain(`"instance" = $3`);
-      expect(asked[1].params).to.have.lengthOf(4);
+      expect(asked[1].params).to.have.lengthOf(5);
     });
   });
 });

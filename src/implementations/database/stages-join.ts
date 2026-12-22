@@ -3,7 +3,7 @@ import { IsQuery } from "@antelopejs/interface-database";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import { OptionsOf } from "./utils";
 
-import { EMPTY_ARRAY } from "./jsonb";
+import { ARRAY_TYPEOF, EMPTY_ARRAY } from "./jsonb";
 import { UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
 import { AsJson, Predicate } from "./readings";
@@ -24,6 +24,7 @@ import {
   JsonOf,
   MergeKeyTypes,
   type SqlType,
+  TEXT,
 } from "./types";
 import {
   CurrentValue,
@@ -252,6 +253,23 @@ const PUSHDOWN_BLOCKERS: readonly RelationFlag[] = WHERE_BLOCKERS.filter(
   (flag) => flag !== "projection",
 );
 
+function AnyListedText(list: Compiled): Compiled {
+  const elements =
+    `CASE WHEN jsonb_typeof(${list.sql}) = '${ARRAY_TYPEOF}' THEN ${list.sql}` +
+    ` ELSE jsonb_build_array(${list.sql}) END`;
+  return {
+    sql: `ANY (ARRAY(SELECT jsonb_array_elements_text(${elements})))`,
+    type: TEXT,
+  };
+}
+
+function IndexPrefilter(other: Compiled, list: Compiled): string[] {
+  const listed = AnyListedText(list);
+  const { left, right } = UnifyOperands(other, listed);
+  const comparesAsText = left.sql === other.sql && right.sql === listed.sql;
+  return comparesAsText ? [`(${other.sql} = ${listed.sql})`] : [];
+}
+
 /**
  * Pushes the correlation onto the looked-up relation, comparing two declared columns.
  * Two columns of one kind take no cast; a scalar key against an array column takes containment.
@@ -268,6 +286,9 @@ function Correlate(
   if (IsArray(other.type) && !IsArray(local.type)) {
     right.where.push(`(${other.sql} ${CONTAINS} ${AsJson(local).sql})`);
     return;
+  }
+  if (IsArray(local.type)) {
+    right.where.push(...IndexPrefilter(other, local));
   }
   const unified = UnifyOperands(other, local);
   right.where.push(form.correlate(unified.left, unified.right));

@@ -20,15 +20,19 @@ Statement-level triggers capture writes into an unlogged `__antelope.changes` ta
 
 ## Ordering
 
-Per-row order is guaranteed. Two writers to the same row serialize on its lock, so their events arrive in commit order. Across unrelated rows, delivery is in insert order. A reader consumes only events whose transaction has settled, so nothing is skipped when two writers commit out of order. The cost is that one long-running writing transaction anywhere in the database delays delivery until it ends. A long-running read-only transaction does not.
+Per-row order is guaranteed. Two writers to the same row serialize on its lock, so their events arrive in commit order.
+
+Each read of the log delivers every event committed since the previous read, in the order the events were written. So when a transaction writes first but commits last, its events arrive after those of the transaction that committed before it. A full batch stops early, and the next read continues with what is left. The events of a large transaction can therefore arrive in several batches.
+
+An open transaction delays only its own events. While a writing transaction stays open anywhere in the database, each read scans again the events that the table logged since that transaction began, so reads get slower the longer it lasts. A read-only transaction has no such cost.
 
 ## Delivery when a feed opens
 
-Delivery is at least once at the moment a feed opens. The horizon that a feed opens above is computed across every backend on the server. While any write transaction is open anywhere, a row that had already committed can fall below that horizon and arrive as though it were new. The adapter errs that way on purpose. The other direction opens above transactions that have not settled, which loses events instead of repeating them. A consumer that cannot accept a repeat should compare `oldValue` and `newValue`, and not assume that every event is a change it has not seen.
+A feed delivers exactly the events committed after it opened. That includes the events of a transaction that was already open at that moment, whenever it wrote them. An event committed before the feed opened is not delivered.
 
 ## Retention
 
-Retention is a contract. The adapter deletes events older than `changeRetentionMs`, five minutes by default. A consumer that stalls longer than that is ended with an error that names the events it lost, so it never falls out of sync without a signal. A feed also ends if the server restarts, because the log does not survive a restart.
+Retention is a contract. The adapter deletes events older than `changeRetentionMs`, five minutes by default. A consumer that stalls longer than that is ended with an error that names the events it lost, so it never falls out of sync without a signal. A writing transaction that stays open longer than `changeRetentionMs` can end a feed with the same error, because the adapter then cannot prove that the events it deleted had all been read. A feed also ends if the server restarts, because the log does not survive a restart.
 
 ## Filtered feeds
 
