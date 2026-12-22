@@ -79,6 +79,14 @@ const MATCHING_NAME = `("${RIGHT_ALIAS}"."name" = "${ROOT_ALIAS}"."name")`;
 
 const MEMBER_NAME = `("${ROOT_ALIAS}"."skills" @> to_jsonb("${RIGHT_ALIAS}"."name"))`;
 
+const LISTED_NAME =
+  `("${RIGHT_ALIAS}"."name" = ANY (ARRAY(SELECT jsonb_array_elements_text(` +
+  `CASE WHEN jsonb_typeof("${ROOT_ALIAS}"."skills") = 'array'` +
+  ` THEN "${ROOT_ALIAS}"."skills"` +
+  ` ELSE jsonb_build_array("${ROOT_ALIAS}"."skills") END))))`;
+
+const MEMBER_PRICE = `("${ROOT_ALIAS}"."skills" @> to_jsonb("${RIGHT_ALIAS}"."price"))`;
+
 const ONE_PRODUCT =
   `(SELECT ${ProductDocument(RIGHT_ALIAS)} AS "value"` +
   ` FROM ${OTHER_TABLE} AS "${RIGHT_ALIAS}"` +
@@ -87,7 +95,7 @@ const ONE_PRODUCT =
 const MATCHED_PRODUCTS =
   `(SELECT ${ProductDocument(RIGHT_ALIAS)} AS "value"` +
   ` FROM ${OTHER_TABLE} AS "${RIGHT_ALIAS}"` +
-  ` WHERE ${RIGHT_INSTANCE} AND ${MEMBER_NAME})`;
+  ` WHERE ${RIGHT_INSTANCE} AND ${LISTED_NAME} AND ${MEMBER_NAME})`;
 
 const MEMBER_LOCAL_NAME = `("${RIGHT_ALIAS}"."skills" @> to_jsonb("${ROOT_ALIAS}"."name"))`;
 
@@ -270,6 +278,14 @@ describe("a lookup on a local key declared as an array", () => {
     const { relation } = Apply(ArrayLookup(), NewProfiles());
     expect(relation.joins[0].from).to.contain(MEMBER_NAME);
     expect(relation.joins[0].from).to.not.contain("LIMIT");
+  });
+
+  it("correlates a number column by membership alone", () => {
+    const lookup = ProfilesRoot().lookup(Other(), "skills", "price");
+    const { relation } = Apply(lookup, NewProfiles());
+    expect(relation.joins[0].from).to.contain(
+      ` WHERE ${RIGHT_INSTANCE} AND ${MEMBER_PRICE})`,
+    );
   });
 
   it("types the replaced key as an array of the documents it collected", () => {

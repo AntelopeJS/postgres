@@ -30,6 +30,7 @@ interface NativeColumn {
   typname: string;
   castType?: string;
   typtype?: string;
+  element?: string;
 }
 
 interface Declared {
@@ -44,8 +45,8 @@ function Catalog(column: NativeColumn): CatalogColumn {
     typname: column.typname,
     castType: column.castType ?? column.typname,
     typtype: column.typtype ?? "b",
-    category: "S",
-    element: null,
+    category: column.element ? "A" : "S",
+    element: column.element ?? null,
     notNull: true,
     hasDefault: false,
     generated: false,
@@ -80,6 +81,17 @@ const ACCOUNT_ID: NativeColumn = {
   typname: "int8",
   castType: "bigint",
 };
+const NAME: NativeColumn = {
+  name: "name",
+  typname: "varchar",
+  castType: "character varying",
+};
+const TAGS: NativeColumn = {
+  name: "tags",
+  typname: "_text",
+  castType: "text[]",
+  element: "text",
+};
 const CONTACT_ID: NativeColumn = { name: "contact_id", typname: "uuid" };
 const ORDER_ID: NativeColumn = {
   name: "order_id",
@@ -96,13 +108,17 @@ const MODELS: SchemaModel = {
   accounts: {
     fields: {
       id: Field({ column: ID, declared: "string" }),
+      name: Field({ column: NAME, declared: "string" }),
       score: Field({ column: SCORE, declared: "number" }),
       revenue: Field({ column: REVENUE, declared: "number" }),
     },
     external: { schema: "sales", table: "accounts", key: Key([ID]) },
   },
   contacts: {
-    fields: { account_id: Field({ column: ACCOUNT_ID, declared: "string" }) },
+    fields: {
+      account_id: Field({ column: ACCOUNT_ID, declared: "string" }),
+      tags: Field({ column: TAGS, declared: "string[]" }),
+    },
     external: { schema: "sales", table: "contacts", key: Key([CONTACT_ID]) },
   },
   order_lines: {
@@ -116,8 +132,8 @@ const MODELS: SchemaModel = {
 };
 
 interface Tables {
-  accounts: { _id: string; score: number; revenue: number };
-  contacts: { account_id: string };
+  accounts: { _id: string; name: string; score: number; revenue: number };
+  contacts: { account_id: string; tags: string[] };
   order_lines: { line_no: number };
 }
 
@@ -202,6 +218,20 @@ describe("comparisons against an external relation's own column types", () => {
       Table("contacts").lookup(Table("accounts"), "account_id", "_id"),
     );
     expect(sql).to.match(/\("t\d+"\."id" = "t0"\."account_id"\)/);
+  });
+
+  it("correlates an array key with a bigint key by membership alone", () => {
+    const sql = Sql(Table("contacts").lookup(Table("accounts"), "tags", "_id"));
+    expect(sql).to.match(
+      /WHERE \(to_jsonb\("t0"\."tags"\) @> to_jsonb\(\("t1"\."id"\)::text\)\)/,
+    );
+  });
+
+  it("correlates an array key with a varchar column by a bare equality too", () => {
+    const sql = Sql(
+      Table("contacts").lookup(Table("accounts"), "tags", "name"),
+    );
+    expect(sql).to.contain(`WHERE ("t1"."name" = ANY (ARRAY(SELECT `);
   });
 
   it("matches a composite _id as the row of its key columns", () => {
