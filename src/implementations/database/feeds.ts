@@ -14,6 +14,7 @@ import { OUTPUT_COLUMN, type TableOrigin } from "./relation";
 import { DEFAULT_INSTANCE_ID, OptionsOf, type QueryStage } from "./utils";
 import { GetOptions, type ResolvedOptions } from "../../config";
 import { EnsureListening, SubscribeToChanges } from "./listener";
+import { type Fence, HORIZON, type LogHorizon, PassFence } from "./feed-fence";
 import { Query, RegisterBeforeDisconnect } from "../../connection";
 import {
   CompileFeed,
@@ -56,6 +57,7 @@ interface PollRow {
   scanned_to: string | null;
   scanned_count: number;
   events: LoggedEvent[];
+  horizon?: LogHorizon;
 }
 
 /** What a feed watches: the physical names the trigger wrote, and the instance it is scoped to. */
@@ -145,6 +147,8 @@ interface FeedState {
   target?: FeedTarget;
   plan?: FeedPlan;
   watermark: bigint;
+  fence?: Fence;
+  fenceDueAt: number;
   epoch?: number;
   buffer: Changes<unknown>[];
   end?: FeedEnd;
@@ -199,12 +203,18 @@ function Admitted(side: string): string {
  * The log read, the lag check and the restart check, in one round trip.
  * `LIMIT` bounds rows *scanned*, the `xmin` gate admits only settled ones, the high-water is epoch-scoped.
  */
-function PollSql(plan: FeedPlan, instanced: boolean, limit: number): string {
+function PollSql(
+  plan: FeedPlan,
+  instanced: boolean,
+  limit: number,
+  fencing: boolean,
+): string {
   const first = plan.params.length;
   const scope = instanced
     ? ` AND ${LOG}.${LOG_INSTANCE_COLUMN} = $${first + INSTANCE_PARAM}`
     : "";
   const watermark = `$${first + (instanced ? 4 : 3)}`;
+  const horizon = fencing ? `, ${HORIZON} AS "horizon"` : "";
   return `WITH "candidate" AS (
   SELECT ${LOG}.${SEQ_COLUMN} AS ${SEQ_COLUMN},
          ${LOG}.${TXID_COLUMN} AS ${TXID_COLUMN},
@@ -244,7 +254,7 @@ SELECT
       'op', "x".${OP_COLUMN}, 'old', "x"."old", 'new', "x"."new")
       ORDER BY "x".${SEQ_COLUMN})
     FROM "scanned" "x"
-   WHERE ${Admitted('"x"."old"')} OR ${Admitted('"x"."new"')}), '[]'::jsonb) AS "events"`;
+   WHERE ${Admitted('"x"."old"')} OR ${Admitted('"x"."new"')}), '[]'::jsonb) AS "events"${horizon}`;
 }
 
 /**
@@ -285,6 +295,7 @@ function Registered(reqId: number, env?: FeedEnvironment): FeedState {
   const state: FeedState = {
     chain: Promise.resolve(),
     watermark: 0n,
+    fenceDueAt: 0,
     buffer: [],
     woken: false,
     full: false,
@@ -397,8 +408,14 @@ async function Poll(
   options: ResolvedOptions,
 ): Promise<void> {
   const { target, plan } = state;
+  const startedAt = performance.now();
   const result = await state.env.read(
-    PollSql(plan, target.instance !== CROSS_INSTANCE, options.changeBatchSize),
+    PollSql(
+      plan,
+      target.instance !== CROSS_INSTANCE,
+      options.changeBatchSize,
+      startedAt >= state.fenceDueAt,
+    ),
     [...plan.params, ...PollParams(target, state.watermark)],
   );
   const row = result.rows[0];
@@ -418,6 +435,10 @@ async function Poll(
   }
   if (row.scanned_to !== null) {
     state.watermark = BigInt(row.scanned_to);
+  }
+  if (row.horizon) {
+    PassFence(state, row.horizon);
+    state.fenceDueAt = startedAt + options.changePollIntervalMs;
   }
 }
 
