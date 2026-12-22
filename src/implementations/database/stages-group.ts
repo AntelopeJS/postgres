@@ -4,11 +4,13 @@ import { ArrayOf } from "./types";
 import { Collected } from "./jsonb";
 import { AsJson } from "./readings";
 import type { Compiled } from "./sql";
-import { DecodeFunction, RecordedLambda } from "./value";
+import { DecodeFunction, type RecordedFunction, RecordedLambda } from "./value";
+import { ClassifyMember, type Member } from "./member";
 import { OptionsOf, type QueryStage } from "./utils";
 import { FIRST_OPERAND, RequireOperand } from "./stage";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import type { DecodingContext, SubqueryProvider } from "./context";
+import { ARG_STAGE } from "./subquery";
 import {
   BuildDocument,
   type DocumentMember,
@@ -30,7 +32,7 @@ import {
   type Relation,
   SetProjection,
 } from "./relation";
-import { Prepare, type RelationFlag } from "./render";
+import { NestedRecord, Prepare, type RelationFlag } from "./render";
 import { IsString } from "./guards";
 
 /**
@@ -288,12 +290,73 @@ function GroupValue(columns: DocumentMember[]): Compiled {
     : BuildDocument(columns);
 }
 
+/** Whether the stages reduce a sub-stream or dedup it, rather than collect its rows as they come. */
+function IsReduced(stages: QueryStage[]): boolean {
+  return stages.some(
+    ({ stage }) => stage !== MAP && SUB_STREAM_STAGES.has(stage),
+  );
+}
+
+/**
+ * Whether a mapper answers a list of the rows of its group, whose order is the one they are read in.
+ * `stream` is the id the mapper's stream parameter is bound under.
+ */
+function CollectsRows(value: Member, stream: string): boolean {
+  switch (value.kind) {
+    case "list":
+      return value.items().some((item) => CollectsRows(item, stream));
+    case "record":
+      return value.document
+        .entries()
+        .some(([, item]) => CollectsRows(item, stream));
+    case "proxy":
+    case "query": {
+      const stages = value.value.build();
+      const [head, ...rest] = stages;
+      if (
+        head?.stage === ARG_STAGE &&
+        String(head.args[FIRST_OPERAND]) === stream
+      ) {
+        return !IsReduced(rest);
+      }
+      return stages.some((stage) =>
+        stage.args.some((arg) => CollectsRows(ClassifyMember(arg), stream)),
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * The rows a group reads. A mapped record is read member by member, except where the mapper collects
+ * rows: reading members lets PostgreSQL pick another scan, and so another order for those lists.
+ */
+function GroupedRows(
+  relation: Relation,
+  mapper: RecordedFunction,
+  context: DecodingContext,
+): Relation {
+  const [[stream], body] = mapper.args;
+  const record = relation.mappedRecord;
+  return record && !CollectsRows(ClassifyMember(body), String(stream))
+    ? NestedRecord(relation, record, context)
+    : Prepare(relation, GROUP_BLOCKERS, context);
+}
+
+/** The terms that tell two values apart: the members of a literal, or the value itself. */
+function GroupTerms(value: Compiled): Compiled[] {
+  return value.parts ? value.parts.values.flatMap(GroupTerms) : [value];
+}
+
 const GroupStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, GROUP_BLOCKERS, context);
-  const columns = IndexColumns(prepared, GroupName(stage));
+  const name = GroupName(stage);
+  const mapper = RecordedLambda(stage, FIRST_OPERAND);
+  const prepared = GroupedRows(relation, mapper, context);
+  const columns = IndexColumns(prepared, name);
   const value = GroupValue(columns);
-  prepared.groupBy.push(...columns);
-  const mapped = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
+  prepared.groupBy.push(...columns.flatMap(GroupTerms));
+  const mapped = DecodeFunction(mapper, context, [
     SubStreamProvider(prepared, context),
     value,
   ]);
@@ -326,7 +389,8 @@ const GroupStage: PipelineStage = (relation, stage, context) => {
  * groups by each of its columns — each staying a bare, indexable column — and hands the mapper a
  * document of them, built through the shared `BuildDocument` so a jsonb-backed index field keeps
  * the nulls the caller stored inside it. Every column of that document is itself a term, so the
- * select list names nothing the `GROUP BY` does not.
+ * select list names nothing the `GROUP BY` does not. A list or a document that a `map` built follows
+ * the same rule: its members are the terms, and the mapper is handed the literal rebuilt from them.
  *
  * **`42803` cannot bite, and this is the argument rather than a measurement.** Every select-list
  * expression comes from the mapper, and the mapper reaches exactly two things: the group value,

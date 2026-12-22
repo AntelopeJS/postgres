@@ -17,6 +17,20 @@ export interface Compiled {
   type: SqlType;
   /** The column underneath, in its own type, where `sql` reads it converted (external relations only). */
   native?: NativeOperand;
+  /** What `sql` was assembled from, where it is a document or a list literal with a member. */
+  parts?: CompiledParts;
+}
+
+/**
+ * The members of a document or a list literal, each still in its own type.
+ *
+ * `names` holds the key of each value of a document, and is absent for a list. `rebuild` assembles
+ * the same literal out of other values, given in the same order.
+ */
+interface CompiledParts {
+  names?: string[];
+  values: Compiled[];
+  rebuild: (values: Compiled[]) => Compiled;
 }
 
 /**

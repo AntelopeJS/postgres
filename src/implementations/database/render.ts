@@ -2,12 +2,19 @@ import assert from "node:assert";
 
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
-import { QualifiedColumn, QuoteIdentifier } from "./sql";
+import {
+  type Compiled,
+  JSON_NULL,
+  QualifiedColumn,
+  QuoteIdentifier,
+} from "./sql";
+import type { SqlType } from "./types";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
 import { ExternalNames } from "./row-source";
 import {
   type JoinClause,
   OUTPUT_COLUMN,
+  RecordRelation,
   type Relation,
   RequireOrigin,
   TableRelation,
@@ -46,9 +53,9 @@ function SelectList(relation: Relation): string {
 
 type ClauseBuilder = (relation: Relation) => string | undefined;
 
-function SelectClause(relation: Relation): string {
+function SelectClause(relation: Relation, selected: string): string {
   const modifier = relation.distinct ? "DISTINCT " : "";
-  return `SELECT ${modifier}${SelectList(relation)}`;
+  return `SELECT ${modifier}${selected}`;
 }
 
 function FromItem(from: string, alias: string): string {
@@ -163,7 +170,6 @@ function OffsetClause(relation: Relation): string | undefined {
 }
 
 const CLAUSES: ClauseBuilder[] = [
-  SelectClause,
   FromClause,
   JoinClauses,
   WhereClause,
@@ -173,8 +179,14 @@ const CLAUSES: ClauseBuilder[] = [
   OffsetClause,
 ];
 
-export function Render(relation: Relation): string {
-  const clauses = CLAUSES.map((build) => build(relation));
+export function Render(
+  relation: Relation,
+  selected = SelectList(relation),
+): string {
+  const clauses = [
+    SelectClause(relation, selected),
+    ...CLAUSES.map((build) => build(relation)),
+  ];
   return clauses.filter((clause) => clause !== undefined).join(" ");
 }
 
@@ -183,12 +195,15 @@ export const FENCE_OFFSET = RowBound("0");
 
 const BARE_COLUMN = /^"(?:[^"]|"")+"\."(?:[^"]|"")+"$/;
 
-function Fenced(relation: Relation): Relation {
+function IsBareColumn(value: Compiled): boolean {
+  return BARE_COLUMN.test(value.sql);
+}
+
+function Fenced(relation: Relation, selected: Compiled[]): Relation {
   const bounded = relation.limit !== undefined || relation.offset !== undefined;
-  const bare =
-    relation.projection !== undefined &&
-    BARE_COLUMN.test(relation.projection.sql);
-  return bounded || bare ? relation : { ...relation, offset: FENCE_OFFSET };
+  return bounded || selected.every(IsBareColumn)
+    ? relation
+    : { ...relation, offset: FENCE_OFFSET };
 }
 
 /**
@@ -218,6 +233,58 @@ export function Nested(relation: Relation, context: DecodingContext): Relation {
   const wrapped = projection
     ? ValueRelation(from, alias, projection.type)
     : TableRelation(from, alias, RequireOrigin(relation), "output");
+  wrapped.single = relation.single;
+  wrapped.absent = relation.absent;
+  return wrapped;
+}
+
+function MemberColumn(index: number): string {
+  return `c${index}`;
+}
+
+type MemberRendering = (sql: string) => string;
+
+const MEMBER_READINGS: Partial<Record<SqlType["kind"], MemberRendering>> = {
+  text: (sql) => `(${sql})::text COLLATE "default"`,
+  float: (sql) => `(${sql}) + 0`,
+  json: (sql) => `COALESCE(${sql}, ${JSON_NULL})`,
+  array: (sql) => `COALESCE(${sql}, ${JSON_NULL})`,
+};
+
+function MemberValue(member: Compiled): string {
+  return MEMBER_READINGS[member.type.kind]?.(member.sql) ?? member.sql;
+}
+
+/**
+ * {@link Nested} for a relation that yields a record: the subselect answers one typed column per
+ * member instead of one jsonb document, so PostgreSQL reads and groups on the members themselves.
+ *
+ * Two members the document spells alike must stay one value in their columns: a text compares by
+ * its characters whatever the type and the collation it came from, `-0` is `0`, and an absent json
+ * value is a json null. A record of bare columns stays unfenced, by the rule of {@link Prepare}.
+ */
+export function NestedRecord(
+  relation: Relation,
+  record: Compiled,
+  context: DecodingContext,
+): Relation {
+  const alias = context.nextAlias();
+  const members: Compiled[] = [];
+  const OverColumns = (value: Compiled): Compiled => {
+    if (value.parts) {
+      return value.parts.rebuild(value.parts.values.map(OverColumns));
+    }
+    const name = MemberColumn(members.length);
+    members.push(value);
+    return { sql: QualifiedColumn(alias, name), type: value.type };
+  };
+  const document = OverColumns(record);
+  const columns = members.map(
+    (member, index) =>
+      `${MemberValue(member)} AS ${QuoteIdentifier(MemberColumn(index))}`,
+  );
+  const from = `(${Render(Fenced(relation, members), columns.join(", "))})`;
+  const wrapped = RecordRelation(from, alias, document);
   wrapped.single = relation.single;
   wrapped.absent = relation.absent;
   return wrapped;
@@ -269,7 +336,8 @@ const FLAG_PREDICATES: Record<RelationFlag, RelationPredicate> = {
  * naming the flags that block it, and reaches {@link Nested} through nothing else.
  *
  * What a wrap preserves and what it drops is stated on {@link Nested}, which is also the door a
- * relation becoming a FROM item of another relation takes directly.
+ * relation becoming a FROM item of another relation takes directly. A `group` over a mapped record
+ * takes {@link NestedRecord} instead.
  *
  * A wrapped projection is fenced with {@link FENCE_OFFSET} unless a bound already fences it or it is
  * a bare column reference, so a computed value is evaluated once per row. A bare column costs
@@ -289,7 +357,11 @@ export function Prepare(
   if (!blocked) {
     return relation;
   }
-  return Nested(relation.projection ? Fenced(relation) : relation, context);
+  const projection = relation.projection;
+  return Nested(
+    projection ? Fenced(relation, [projection]) : relation,
+    context,
+  );
 }
 
 /** Whether any of the named flags is raised on the relation. */

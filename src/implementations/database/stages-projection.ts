@@ -49,7 +49,10 @@ const MapStage: PipelineStage = (relation, stage, context) => {
   const body = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
     prepared.source,
   ]);
-  return SetProjection(prepared, RequireOperand(body, stage, FIRST_OPERAND));
+  const value = RequireOperand(body, stage, FIRST_OPERAND);
+  const mapped = SetProjection(prepared, value);
+  mapped.mappedRecord = value.parts?.names ? value : undefined;
+  return mapped;
 };
 
 /**
