@@ -194,7 +194,7 @@ export function StartReaper(): void {
 }
 
 /** Stops the reaper; registered below so `Disconnect` clears the timer rather than racing it. */
-export function StopReaper(): void {
+function StopReaper(): void {
   if (timer) {
     clearInterval(timer);
     timer = undefined;
