@@ -2,7 +2,7 @@ import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import { OptionsOf } from "./utils";
 
-import type { Compiled } from "./sql";
+import { type Compiled, Filtered } from "./sql";
 import { AsFloat, Numeric, ORDERED_KINDS } from "./readings";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import { CurrentValue, type Relation, SetProjection } from "./relation";
@@ -50,7 +50,11 @@ const DEDUPED = "DISTINCT ";
  * dedup cannot move an extremum — which is what lets the fold pass it uniformly rather than per
  * aggregate.
  */
-export type Aggregation = (operand: Compiled, distinct?: boolean) => Compiled;
+export type Aggregation = (
+  operand: Compiled,
+  distinct?: boolean,
+  kept?: readonly string[],
+) => Compiled;
 
 /**
  * The field an aggregate reads, or nothing for the whole-value reading each of them also offers.
@@ -92,8 +96,13 @@ function Operand(relation: Relation, stage: QueryStage): Compiled {
 }
 
 /** The one spelling of an aggregate call, and the one owner of its `DISTINCT ` prefix. */
-function Applied(func: string, argument: string, distinct = false): string {
-  return `${func}(${distinct ? DEDUPED : ""}${argument})`;
+function Applied(
+  func: string,
+  argument: string,
+  distinct = false,
+  kept?: readonly string[],
+): string {
+  return Filtered(`${func}(${distinct ? DEDUPED : ""}${argument})`, kept);
 }
 
 /**
@@ -106,11 +115,13 @@ function Summed(operand: Compiled): string {
 }
 
 /** ReQL's sum of an empty stream is 0, where a bare `sum` over zero rows is NULL. */
-export const Total: Aggregation = (operand, distinct) =>
-  AsFloat(`COALESCE(${Applied(SUM, Summed(operand), distinct)}, ${EMPTY_SUM})`);
+export const Total: Aggregation = (operand, distinct, kept) =>
+  AsFloat(
+    `COALESCE(${Applied(SUM, Summed(operand), distinct, kept)}, ${EMPTY_SUM})`,
+  );
 
-export const Mean: Aggregation = (operand, distinct) =>
-  AsFloat(Applied(AVERAGE, Summed(operand), distinct));
+export const Mean: Aggregation = (operand, distinct, kept) =>
+  AsFloat(Applied(AVERAGE, Summed(operand), distinct, kept));
 
 /** The operand an ordering reduces: a numeric column itself where it has one, as {@link Summed}. */
 function Ordered(operand: Compiled): Compiled {
@@ -122,9 +133,9 @@ function Ordered(operand: Compiled): Compiled {
 
 /** Both orderings share one rule and one cast — see {@link Minimum}. */
 function Extremum(func: string): Aggregation {
-  return (operand, distinct) => {
+  return (operand, distinct, kept) => {
     const ordered = Ordered(operand);
-    const applied = Applied(func, ordered.sql, distinct);
+    const applied = Applied(func, ordered.sql, distinct, kept);
     return ordered.type.kind === "float"
       ? AsFloat(applied)
       : { sql: `(${applied})`, type: ordered.type };
@@ -161,9 +172,9 @@ export const Maximum: Aggregation = Extremum(MAXIMUM);
  * The `bigint` both spellings return reaches the driver as a *string*, which is what the cast is
  * for.
  */
-export function Tally(operand?: Compiled): Compiled {
+export function Tally(operand?: Compiled, kept?: readonly string[]): Compiled {
   const named = operand !== undefined;
-  return AsFloat(Applied(COUNT, named ? operand.sql : ALL_ROWS, named));
+  return AsFloat(Applied(COUNT, named ? operand.sql : ALL_ROWS, named, kept));
 }
 
 /**
