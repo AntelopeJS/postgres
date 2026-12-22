@@ -106,6 +106,9 @@ async function InitializeExternal(
  * registered converges anything from the moment it is registered, and its index phase runs after
  * the one an earlier definition already started. `indexing` therefore outlives `unregister`: a
  * schema unregistered and defined again still has that earlier phase to wait for.
+ *
+ * A replaced definition settles as the current one does, because the queries waiting for it read
+ * the current shape and may find none of its tables before then.
  */
 async function initialize(schemaId: string, schema: SchemaDefinition) {
   const model = ParseSchema(schemaId, schema);
@@ -118,7 +121,7 @@ async function initialize(schemaId: string, schema: SchemaDefinition) {
   const isCurrent = () => schemaModels.get(schemaId) === model;
   const plans = await ConvergeTables(schemaId, schema, model, isCurrent);
   if (!isCurrent()) {
-    return;
+    return WaitForSchemaReady(schemaId);
   }
   indexing.set(schemaId, BuildIndexes(schemaId, plans, indexing.get(schemaId)));
   guardedWrites.delete(schemaId);
