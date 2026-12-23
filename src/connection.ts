@@ -237,6 +237,13 @@ export function Query<T extends QueryResultRow = QueryResultRow>(
   return GetPool().query<T>(sql, params);
 }
 
+export function QueryRead<T extends QueryResultRow = QueryResultRow>(
+  sql: string,
+  params?: unknown[],
+): Promise<QueryResult<T>> {
+  return Query<T>(sql, params);
+}
+
 function ReportHeldClientError(err: Error) {
   Logger.Warn(HELD_CLIENT_FAILED, err);
 }
