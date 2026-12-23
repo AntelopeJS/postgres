@@ -26,7 +26,7 @@ The database interface pages document schemas, tables, queries, change feeds and
 
 <!-- antelopejs-docs-node:start -->
 
-This package requires Node.js `>=22`.
+This package requires Node.js `>=24`.
 <!-- antelopejs-docs-node:end -->
 
 ## Install
