@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { DatabaseError } from "pg";
 import { ValidateAtomicMutationTable } from "@antelopejs/interface-database/atomic";
 
-import { Query } from "../../connection";
+import { Query, QueryRead } from "../../connection";
 import { IsExternal } from "../../config";
 import {
   ExternalInstanceRefusal,
@@ -298,7 +298,7 @@ export async function RunQuery(stages: QueryStage[]): Promise<any> {
   }
   const compiled = await ReadyQuery(stages, QueryContext());
   if (!compiled.split.write) {
-    const result = await Query<ResultRow>(
+    const result = await QueryRead<ResultRow>(
       Render(compiled.relation),
       compiled.context.params.all(),
     );
