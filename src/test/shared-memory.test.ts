@@ -94,7 +94,6 @@ async function Refusal(work: Promise<unknown>): Promise<DatabaseError> {
   return outcome;
 }
 
-/** How many times the server ran the work, counted by a sequence, which no rollback resets. */
 async function AttemptsOf(work: () => Promise<void>): Promise<number> {
   await Query(`ALTER SEQUENCE ${attempts} RESTART`);
   await work();
@@ -104,7 +103,6 @@ async function AttemptsOf(work: () => Promise<void>): Promise<number> {
   return Number(result.rows[0].next) - 1;
 }
 
-/** Leaves the pool one client to lend, as a pool whose `max` is 1 would. */
 async function WithOneClient(work: () => Promise<void>): Promise<void> {
   const held: PoolClient[] = [];
   try {

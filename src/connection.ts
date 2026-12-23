@@ -1,5 +1,6 @@
 import {
   type ClientBase,
+  DatabaseError,
   Pool,
   type PoolClient,
   type QueryResult,
@@ -22,6 +23,15 @@ const NOT_CONNECTED = "PostgreSQL adapter is not connected";
 const NOT_CONSTRUCTED = "construct() has not run yet";
 
 const SESSION_SETTINGS = "SET TIME ZONE 'UTC'; SET DateStyle = 'ISO, MDY'";
+
+const DISK_FULL = "53100";
+
+const SHARED_MEMORY_SOURCE = "dsm_impl.c";
+
+const BEGIN_WITHOUT_WORKERS =
+  "BEGIN; SET LOCAL max_parallel_workers_per_gather = 0";
+
+const COMMIT = "COMMIT";
 
 const CLIENT_ERROR = "error";
 
@@ -237,11 +247,47 @@ export function Query<T extends QueryResultRow = QueryResultRow>(
   return GetPool().query<T>(sql, params);
 }
 
-export function QueryRead<T extends QueryResultRow = QueryResultRow>(
+function IsSharedMemoryFull(err: DatabaseError): boolean {
+  return err.code === DISK_FULL && err.file === SHARED_MEMORY_SOURCE;
+}
+
+function EndRead(client: PoolClient): Promise<void> {
+  return client.query(COMMIT).then(
+    () => client.release(),
+    () => client.release(true),
+  );
+}
+
+async function QueryWithoutWorkers<T extends QueryResultRow>(
   sql: string,
   params?: unknown[],
 ): Promise<QueryResult<T>> {
-  return Query<T>(sql, params);
+  const client = await AcquireClient();
+  try {
+    await client.query(BEGIN_WITHOUT_WORKERS);
+    return await client.query<T>(sql, params);
+  } finally {
+    await EndRead(client);
+  }
+}
+
+/**
+ * Runs a statement that only reads, and sends it once more without parallel workers when the server
+ * has no shared memory left for them. Any other error reaches the caller, a full disk's included
+ * although its SQLSTATE is the same, and so does the error of the second try.
+ */
+export async function QueryRead<T extends QueryResultRow = QueryResultRow>(
+  sql: string,
+  params?: unknown[],
+): Promise<QueryResult<T>> {
+  try {
+    return await Query<T>(sql, params);
+  } catch (err) {
+    if (err instanceof DatabaseError && IsSharedMemoryFull(err)) {
+      return QueryWithoutWorkers<T>(sql, params);
+    }
+    throw err;
+  }
 }
 
 function ReportHeldClientError(err: Error) {
