@@ -10,6 +10,7 @@ import { PRIMARY_KEY_COLUMNS } from "./ddl";
 import { JsonRowSource } from "./row-source";
 import { JsonOf, type KeyTypes } from "./types";
 import type { DecodingContext } from "./context";
+import { TableReference } from "./identifier";
 import { type TableOrigin } from "./relation";
 import { Render } from "./render";
 import { GuardJson, OBJECT_TYPEOF, TextArray } from "./jsonb";
@@ -42,6 +43,7 @@ import {
 } from "./payload";
 import {
   Assignment,
+  DeleteSelected,
   EMPTY_EXTRA,
   EXISTING_EXTRA,
   MergeExtra,
@@ -73,10 +75,14 @@ function KeyTuple(alias: string): string {
  * The `WHERE` predicate addressing exactly the rows the read pipeline found, by their identity.
  * Wrapped so the arities agree, and keyed off `PRIMARY_KEY_COLUMNS` since the comparison is positional.
  */
-function IdentityTarget(target: WriteTarget, context: DecodingContext): string {
+function IdentityTarget(
+  target: WriteTarget,
+  context: DecodingContext,
+  alias = WRITE_ALIAS,
+): string {
   const source = context.nextAlias();
   const wrapped = `(${Render(target.relation)}) AS ${QuoteIdentifier(source)}`;
-  return `(${KeyTuple(WRITE_ALIAS)}) IN (SELECT ${KeyTuple(source)} FROM ${wrapped})`;
+  return `(${KeyTuple(alias)}) IN (SELECT ${KeyTuple(source)} FROM ${wrapped})`;
 }
 
 /** One column a write assigns, beside the value it assigns to it, both already compiled. */
@@ -407,7 +413,9 @@ export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
  * `table.delete()` in four `after` hooks. The answer is the count the driver reports, since a
  * delete knows nothing in advance.
  */
-export const DeleteWrite: WriteCompiler = (target, _stage, context) => {
-  const where = IdentityTarget(target, context);
-  return { sql: `DELETE FROM ${WriteTable(target.origin)} WHERE ${where}` };
-};
+export const DeleteWrite: WriteCompiler = (target, _stage, context) =>
+  DeleteSelected(
+    TableReference(target.origin.schemaId, target.origin.tableId),
+    target.relation,
+    (alias) => IdentityTarget(target, context, alias),
+  );

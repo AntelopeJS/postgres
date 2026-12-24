@@ -141,6 +141,7 @@ describe("the rows a delete removes", () => {
       marks: { fields: { session: "string" }, indexes: {} },
     });
     await WaitForSchemaReady(SCHEMA_ID);
+    await Marks().delete().run();
     await Marks()
       .insert([
         { _id: "b", session: "b" },

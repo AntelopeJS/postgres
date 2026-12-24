@@ -30,6 +30,7 @@ import {
   SplitExternalPayload,
 } from "./external-payload";
 import {
+  DeleteSelected,
   InsertedDocuments,
   WRITE_ALIAS,
   type WriteCompiler,
@@ -65,13 +66,13 @@ function TableOf(external: ExternalRelation): string {
   return `${QualifiedName(external.schema, external.table)} AS ${ALIAS}`;
 }
 
-function WriteColumn(column: string): string {
-  return QualifiedColumn(WRITE_ALIAS, column);
+function WriteColumn(column: string, alias = WRITE_ALIAS): string {
+  return QualifiedColumn(alias, column);
 }
 
 /** `_id` as a read of the written row answers it: the key's text, a JSON array for a wide key. */
-function IdOfWrittenRow(key: ColumnDescriptor[]): string {
-  const parts = key.map((part) => part.value(WriteColumn(part.column)));
+function IdOfWrittenRow(key: ColumnDescriptor[], alias = WRITE_ALIAS): string {
+  const parts = key.map((part) => part.value(WriteColumn(part.column, alias)));
   return parts.length === 1
     ? parts[0]
     : `(jsonb_build_array(${parts.join(", ")}))::text`;
@@ -152,7 +153,11 @@ function Assertion(asserted: AssertedKey, context: DecodingContext): string {
  * The rows the read pipeline selected, by their key: the relation projects its native key — the
  * bare columns, so the client's key index serves the semi-join — or, past a wrap that hid them, `_id`.
  */
-function TargetedRows(target: WriteTarget, key: ColumnDescriptor[]): string {
+function TargetedRows(
+  target: WriteTarget,
+  key: ColumnDescriptor[],
+  alias = WRITE_ALIAS,
+): string {
   const relation = target.relation;
   const id = relation.source.field(ID_COLUMN);
   const projected = SetProjection(
@@ -161,10 +166,12 @@ function TargetedRows(target: WriteTarget, key: ColumnDescriptor[]): string {
   );
   const selected = `(${Render(projected)}) AS ${SOURCE_ALIAS}`;
   if (id.native && key.length > 1) {
-    const row = `ROW(${key.map((part) => WriteColumn(part.column)).join(", ")})`;
+    const row = `ROW(${key.map((part) => WriteColumn(part.column, alias)).join(", ")})`;
     return `EXISTS (SELECT 1 FROM ${selected} WHERE ${SOURCE_ALIAS}.${OUTPUT} = ${row})`;
   }
-  const written = id.native ? WriteColumn(key[0].column) : IdOfWrittenRow(key);
+  const written = id.native
+    ? WriteColumn(key[0].column, alias)
+    : IdOfWrittenRow(key, alias);
   return `(${written} IN (SELECT ${SOURCE_ALIAS}.${OUTPUT} FROM ${selected}))`;
 }
 
@@ -304,9 +311,12 @@ function ChangeWrite(mode: ExternalWriteMode): WriteCompiler {
 
 const ExternalDelete: WriteCompiler = (target) => {
   const key = RequireKey(target);
-  return {
-    sql: `DELETE FROM ${TableOf(ExternalOf(target))} WHERE ${TargetedRows(target, key)}`,
-  };
+  const external = ExternalOf(target);
+  return DeleteSelected(
+    QualifiedName(external.schema, external.table),
+    target.relation,
+    (alias) => TargetedRows(target, key, alias),
+  );
 };
 
 function ConflictOf(stage: QueryStage): string | undefined {
