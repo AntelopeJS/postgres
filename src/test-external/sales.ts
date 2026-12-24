@@ -167,6 +167,21 @@ export async function Native<T extends QueryResultRow>(
   return (await Query<T>(sql, params)).rows;
 }
 
+/** Runs `body` with a connection of the fixture's owner, who may do what the module's role may not. */
+export async function AsOwner<T>(
+  body: (owner: Client) => Promise<T>,
+): Promise<T> {
+  const url = process.env.PG_TEST_CLIENT_OWNER_URL;
+  assert(url, "the external test setup exports the fixture owner's URL");
+  const owner = new Client({ connectionString: url });
+  await owner.connect();
+  try {
+    return await body(owner);
+  } finally {
+    await owner.end();
+  }
+}
+
 /**
  * How long the owner waits for its lock: it is granted at once unless another session is reading the
  * relation, and then the test fails on that rather than queueing every later reader behind it.
@@ -181,19 +196,16 @@ export async function WhileLocked<T>(
   relation: string,
   body: () => Promise<T>,
 ): Promise<T> {
-  const url = process.env.PG_TEST_CLIENT_OWNER_URL;
-  assert(url, "the external test setup exports the fixture owner's URL");
-  const owner = new Client({ connectionString: url });
-  await owner.connect();
-  try {
-    await owner.query("BEGIN");
-    await owner.query(`SET LOCAL lock_timeout = ${OWNER_LOCK_TIMEOUT_MS}`);
-    await owner.query(`LOCK TABLE ${relation} IN ACCESS EXCLUSIVE MODE`);
-    return await body();
-  } finally {
-    await owner.query("ROLLBACK");
-    await owner.end();
-  }
+  return AsOwner(async (owner) => {
+    try {
+      await owner.query("BEGIN");
+      await owner.query(`SET LOCAL lock_timeout = ${OWNER_LOCK_TIMEOUT_MS}`);
+      await owner.query(`LOCK TABLE ${relation} IN ACCESS EXCLUSIVE MODE`);
+      return await body();
+    } finally {
+      await owner.query("ROLLBACK");
+    }
+  });
 }
 
 export async function NativeCount(

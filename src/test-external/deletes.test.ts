@@ -2,8 +2,11 @@ import { expect } from "chai";
 import type { Selection } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
+import { AcquireClient } from "../connection";
+import { CancelledAfter } from "../test/cancel";
 import { Overtake } from "../test/overtake";
 import {
+  AsOwner,
   REGISTRATION_TIMEOUT_MS,
   RegisterSales,
   type SalesRow,
@@ -103,6 +106,23 @@ describe("an external write that waits for a row another transaction changes", (
           expect(count).to.equal(1);
         });
 
+        it("leaves a row that left a filter after a limit", async () => {
+          const count = await Overtake(change, () =>
+            write(
+              Rows(table)
+                .orderBy("_id")
+                .slice(0, 2)
+                .filter((row) => row.key(field).eq(selected)),
+            ),
+          );
+          expect(await Left()).to.deep.equal([
+            [first, changed],
+            ...rowsOf(second),
+            [third, selected],
+          ]);
+          expect(count).to.equal(1);
+        });
+
         it("writes the rows of a limited selection and no other", async () => {
           const rows = Selected().orderBy("_id").slice(1, 1);
           expect(await write(rows)).to.equal(1);
@@ -113,6 +133,64 @@ describe("an external write that waits for a row another transaction changes", (
           ]);
         });
       });
+    }
+  }
+});
+
+describe("an external write whose rows the statistics do not count", () => {
+  const ROWS = 18_000;
+  const LIMIT_MS = 10_000;
+
+  const Old = (rows: Selection<SalesRow>) =>
+    rows.filter((row) => row.key("label").eq("old"));
+
+  const SELECTIONS = {
+    "a filter after a limit": () => Old(Rows("w_big").slice(0, ROWS)),
+    "a limit after a filter": () =>
+      Old(Rows("w_big")).orderBy("_id").slice(0, ROWS),
+  };
+
+  const WRITES = {
+    delete: (rows: Selection<SalesRow>) => rows.delete(),
+    update: (rows: Selection<SalesRow>) => rows.update({ label: "done" }),
+  };
+
+  async function VacuumBeforeCommit(): Promise<void> {
+    const writer = await AcquireClient();
+    try {
+      await writer.query("BEGIN");
+      await writer.query(
+        `INSERT INTO sales.w_big SELECT n, CASE WHEN n % 2 = 0 THEN 'old' ELSE 'new' END FROM generate_series(1, ${ROWS}) AS n`,
+      );
+      await AsOwner((owner) => owner.query("VACUUM ANALYZE sales.w_big"));
+      await writer.query("COMMIT");
+    } finally {
+      writer.release();
+    }
+  }
+
+  before(async function () {
+    this.timeout(REGISTRATION_TIMEOUT_MS);
+    sales = await RegisterSales();
+  });
+
+  beforeEach(async () => {
+    await AsOwner((owner) => owner.query("TRUNCATE sales.w_big"));
+    await VacuumBeforeCommit();
+  });
+
+  after(() => Rows("w_big").delete().run());
+
+  for (const [verb, write] of Object.entries(WRITES)) {
+    for (const [name, select] of Object.entries(SELECTIONS)) {
+      it(`${verb}s the rows of ${name} in under ${LIMIT_MS} ms`, async () => {
+        const run = () => write(select()).run();
+        expect(await CancelledAfter(LIMIT_MS, run)).to.equal(ROWS / 2);
+        expect(await Old(Rows("w_big")).count().run()).to.equal(0);
+        expect(await Rows("w_big").count().run()).to.equal(
+          verb === "delete" ? ROWS / 2 : ROWS,
+        );
+      }).timeout(60_000);
     }
   }
 });

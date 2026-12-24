@@ -12,6 +12,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { Query } from "../connection";
+import { CancelledAfter } from "./cancel";
 import {
   WaitForIndexes,
   WaitForSchemaReady,
@@ -200,12 +201,6 @@ describe("the rows a delete removes", () => {
   });
 });
 
-function CancelWriteOnServer() {
-  return Query(
-    "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE state = 'active' AND (query LIKE 'DELETE FROM %' OR query LIKE 'UPDATE %')",
-  );
-}
-
 describe("a write in an instance added since the last ANALYZE", () => {
   const ROWS = 100_000;
   const LIMIT_MS = 10_000;
@@ -252,12 +247,7 @@ describe("a write in an instance added since the last ANALYZE", () => {
       await Query(`ANALYZE ${sessions}`);
       await Seed("'one'", "old", ROWS);
 
-      const limit = setTimeout(CancelWriteOnServer, LIMIT_MS);
-      try {
-        expect(await run()).to.equal(ROWS);
-      } finally {
-        clearTimeout(limit);
-      }
+      expect(await CancelledAfter(LIMIT_MS, run)).to.equal(ROWS);
       expect(await Sessions(CROSS_INSTANCE).count().run()).to.equal(left);
     });
   }
