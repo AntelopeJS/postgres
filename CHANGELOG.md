@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.14
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.13...v0.4.14)
+
+### 🚀 Enhancements
+
+- **schema:** Answer waitForIndexes once the indexes are built ([#189](https://github.com/AntelopeJS/postgres/pull/189))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.4.13
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.12...v0.4.13)
