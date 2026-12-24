@@ -2,13 +2,15 @@ import assert from "node:assert";
 
 import { ArrayOf } from "./types";
 import { Collected } from "./jsonb";
-import { AsJson } from "./readings";
+import { AsJson, Predicate } from "./readings";
 import type { Compiled } from "./sql";
-import { DecodeFunction, RecordedLambda } from "./value";
+import { DecodeFunction, type RecordedFunction, RecordedLambda } from "./value";
+import { ClassifyMember, type Member } from "./member";
 import { OptionsOf, type QueryStage } from "./utils";
 import { FIRST_OPERAND, RequireOperand } from "./stage";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import type { DecodingContext, SubqueryProvider } from "./context";
+import { ARG_STAGE } from "./subquery";
 import {
   BuildDocument,
   type DocumentMember,
@@ -30,7 +32,7 @@ import {
   type Relation,
   SetProjection,
 } from "./relation";
-import { Prepare, type RelationFlag } from "./render";
+import { NestedRecord, Prepare, type RelationFlag } from "./render";
 import { IsString } from "./guards";
 
 /**
@@ -46,11 +48,14 @@ import { IsString } from "./guards";
  * `distinct` is a pending dedup rather than a stage of its own, because `distinct` leaves a stream:
  * only the terminal that follows it can spell the `DISTINCT`, and which spelling that is differs
  * per terminal.
+ *
+ * `kept`, the conditions of the filters so far, is pending for the same reason.
  */
 interface SubStream {
   source: RowSource;
   value: Compiled;
   distinct: boolean;
+  kept: readonly string[];
 }
 
 /**
@@ -62,6 +67,7 @@ type SubStreamStage = (
   context: DecodingContext,
 ) => SubStream | Compiled;
 
+const FILTER = "filter";
 const MAP = "map";
 const DISTINCT = "distinct";
 const COUNT = "count";
@@ -78,11 +84,7 @@ function Operand(state: SubStream, stage: QueryStage): Compiled {
 
 /** A new value and the source that addresses it, which is what a projection is one level up. */
 function Revalued(state: SubStream, value: Compiled): SubStream {
-  return {
-    source: new JsonRowSource(value),
-    value,
-    distinct: state.distinct,
-  };
+  return { ...state, source: new JsonRowSource(value), value };
 }
 
 const MapSubStream: SubStreamStage = (state, stage, context) => {
@@ -90,6 +92,18 @@ const MapSubStream: SubStreamStage = (state, stage, context) => {
     state.source,
   ]);
   return Revalued(state, RequireOperand(body, stage, FIRST_OPERAND));
+};
+
+const FilterSubStream: SubStreamStage = (state, stage, context) => {
+  assert(
+    !state.distinct,
+    "The 'filter' stage cannot follow a 'distinct' in a group's sub-stream: filter the rows first",
+  );
+  const body = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
+    state.source,
+  ]);
+  const test = Predicate(RequireOperand(body, stage, FIRST_OPERAND));
+  return { ...state, kept: [...state.kept, test.sql] };
 };
 
 const DistinctSubStream: SubStreamStage = (state, stage) => {
@@ -105,13 +119,14 @@ const DistinctSubStream: SubStreamStage = (state, stage) => {
 const CountSubStream: SubStreamStage = (state, stage) => {
   const field = NamedField(stage);
   if (field !== undefined) {
-    return Tally(state.source.field(field));
+    return Tally(state.source.field(field), state.kept);
   }
-  return Tally(state.distinct ? state.value : undefined);
+  return Tally(state.distinct ? state.value : undefined, state.kept);
 };
 
 function AggregateSubStream(aggregate: Aggregation): SubStreamStage {
-  return (state, stage) => aggregate(Operand(state, stage), state.distinct);
+  return (state, stage) =>
+    aggregate(Operand(state, stage), state.distinct, state.kept);
 }
 
 /**
@@ -120,7 +135,7 @@ function AggregateSubStream(aggregate: Aggregation): SubStreamStage {
  *
  * **Two terminals, and only ever one of them.** A sub-stream either reduced its group to a single
  * value — `count`, `sum`, `avg`, `min`, `max` — or it is still a stream, being the bare parameter
- * or the result of a `map` or a `distinct`, in which case {@link CollectedRows} answers the
+ * or the result of a `map`, a `filter` or a `distinct`, in which case {@link CollectedRows} answers the
  * group's rows as one jsonb array. That second reading is what makes a `distinct` in a group's
  * mapper answer an array, and it comes free with the bare-stream case rather than as a rule of its
  * own.
@@ -139,13 +154,12 @@ function AggregateSubStream(aggregate: Aggregation): SubStreamStage {
  * `count(DISTINCT b)` over every row. The shapes where it would discard a value the fold had
  * already decoded never arrive here at all — see {@link SubStreamProvider}.
  *
- * **What is missing is missing because nothing reaches it.** `filter` has an obvious spelling here
- * — `sum(x) FILTER (WHERE p)` — and is unbuilt rather than impossible; it is the one most likely
- * to be asked for next. Everything else a stream can record is refused by name, and the message
- * says it is the sub-stream position that cannot take it, because the same stage is perfectly
- * legal on the query one level out.
+ * Everything else a stream can record is refused by name, and the message says it is the sub-stream
+ * position that cannot take it, because the same stage is perfectly legal on the query one level
+ * out.
  */
 const SUB_STREAM_STAGES = new Map<string, SubStreamStage>([
+  [FILTER, FilterSubStream],
   [MAP, MapSubStream],
   [DISTINCT, DistinctSubStream],
   [COUNT, CountSubStream],
@@ -162,7 +176,12 @@ function IsTerminal(step: SubStream | Compiled): step is Compiled {
 /** The group's rows as one jsonb array — see {@link SUB_STREAM_STAGES} for when that is the answer. */
 function CollectedRows(state: SubStream): Compiled {
   return {
-    sql: Collected(undefined, AsJson(state.value).sql, state.distinct),
+    sql: Collected(
+      undefined,
+      AsJson(state.value).sql,
+      state.distinct,
+      state.kept,
+    ),
     type: ArrayOf(state.value.type),
   };
 }
@@ -196,13 +215,18 @@ function StepSubStream(
   return handler(state, stage, context);
 }
 
-/** A run of `map`s ending in a field-less `count`, whose answer is `count(*)` whatever they did. */
-function IsRowCount(stages: QueryStage[]): boolean {
-  const last = stages[stages.length - 1];
-  if (!last || last.stage !== COUNT || NamedField(last) !== undefined) {
-    return false;
+const ROW_STAGES: ReadonlySet<string> = new Set([MAP, FILTER]);
+
+/** Drops each `map` whose value nothing reads: those between the last `filter` and a field-less `count`. */
+function WithoutUnreadMaps(stages: QueryStage[]): QueryStage[] {
+  const last = stages.at(-1);
+  if (last?.stage !== COUNT || NamedField(last) !== undefined) {
+    return stages;
   }
-  return stages.slice(0, -1).every((stage) => stage.stage === MAP);
+  const names = stages.slice(0, -1).map(({ stage }) => stage);
+  return names.every((name) => ROW_STAGES.has(name))
+    ? [...stages.slice(0, names.lastIndexOf(FILTER) + 1), last]
+    : stages;
 }
 
 /**
@@ -220,9 +244,9 @@ function IsRowCount(stages: QueryStage[]): boolean {
  * binds this provider as many times as it names the parameter and each fold has to start where the
  * others did.
  *
- * **A field-less `count` under nothing but `map`s decodes none of them**, which is the same rule
+ * **A field-less `count` decodes no `map` that no `filter` follows**, which is the same rule
  * applied to the stages rather than to the seed. {@link SUB_STREAM_STAGES} is where the reason its
- * answer does not depend on them is written down; folding anyway would decode a mapper body, bind
+ * answer does not depend on them is written down; folding them anyway would decode a mapper body, bind
  * its constants, and then discard the text holding them — leaving the statement binding a `$n` no
  * fragment references, which fails the bind `relation.ts:AbsorbOrder` names. A body this compiler
  * could not
@@ -243,12 +267,10 @@ export function SubStreamProvider(
     source: relation.source,
     value: CurrentValue(relation),
     distinct: false,
+    kept: [],
   };
   return (stages) => {
-    if (IsRowCount(stages)) {
-      return Tally();
-    }
-    const folded = stages.reduce<SubStream | Compiled>(
+    const folded = WithoutUnreadMaps(stages).reduce<SubStream | Compiled>(
       (state, stage) => StepSubStream(state, stage, context),
       seed,
     );
@@ -288,12 +310,73 @@ function GroupValue(columns: DocumentMember[]): Compiled {
     : BuildDocument(columns);
 }
 
+/** Whether the stages reduce a sub-stream or dedup it, rather than collect its rows as they come. */
+function IsReduced(stages: QueryStage[]): boolean {
+  return stages.some(
+    ({ stage }) => !ROW_STAGES.has(stage) && SUB_STREAM_STAGES.has(stage),
+  );
+}
+
+/**
+ * Whether a mapper answers a list of the rows of its group, whose order is the one they are read in.
+ * `stream` is the id the mapper's stream parameter is bound under.
+ */
+function CollectsRows(value: Member, stream: string): boolean {
+  switch (value.kind) {
+    case "list":
+      return value.items().some((item) => CollectsRows(item, stream));
+    case "record":
+      return value.document
+        .entries()
+        .some(([, item]) => CollectsRows(item, stream));
+    case "proxy":
+    case "query": {
+      const stages = value.value.build();
+      const [head, ...rest] = stages;
+      if (
+        head?.stage === ARG_STAGE &&
+        String(head.args[FIRST_OPERAND]) === stream
+      ) {
+        return !IsReduced(rest);
+      }
+      return stages.some((stage) =>
+        stage.args.some((arg) => CollectsRows(ClassifyMember(arg), stream)),
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * The rows a group reads. A mapped record is read member by member, except where the mapper collects
+ * rows: reading members lets PostgreSQL pick another scan, and so another order for those lists.
+ */
+function GroupedRows(
+  relation: Relation,
+  mapper: RecordedFunction,
+  context: DecodingContext,
+): Relation {
+  const [[stream], body] = mapper.args;
+  const record = relation.mappedRecord;
+  return record && !CollectsRows(ClassifyMember(body), String(stream))
+    ? NestedRecord(relation, record, context)
+    : Prepare(relation, GROUP_BLOCKERS, context);
+}
+
+/** The terms that tell two values apart: the members of a literal, or the value itself. */
+function GroupTerms(value: Compiled): Compiled[] {
+  return value.parts ? value.parts.values.flatMap(GroupTerms) : [value];
+}
+
 const GroupStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, GROUP_BLOCKERS, context);
-  const columns = IndexColumns(prepared, GroupName(stage));
+  const name = GroupName(stage);
+  const mapper = RecordedLambda(stage, FIRST_OPERAND);
+  const prepared = GroupedRows(relation, mapper, context);
+  const columns = IndexColumns(prepared, name);
   const value = GroupValue(columns);
-  prepared.groupBy.push(...columns);
-  const mapped = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
+  prepared.groupBy.push(...columns.flatMap(GroupTerms));
+  const mapped = DecodeFunction(mapper, context, [
     SubStreamProvider(prepared, context),
     value,
   ]);
@@ -326,7 +409,8 @@ const GroupStage: PipelineStage = (relation, stage, context) => {
  * groups by each of its columns — each staying a bare, indexable column — and hands the mapper a
  * document of them, built through the shared `BuildDocument` so a jsonb-backed index field keeps
  * the nulls the caller stored inside it. Every column of that document is itself a term, so the
- * select list names nothing the `GROUP BY` does not.
+ * select list names nothing the `GROUP BY` does not. A list or a document that a `map` built follows
+ * the same rule: its members are the terms, and the mapper is handed the literal rebuilt from them.
  *
  * **`42803` cannot bite, and this is the argument rather than a measurement.** Every select-list
  * expression comes from the mapper, and the mapper reaches exactly two things: the group value,

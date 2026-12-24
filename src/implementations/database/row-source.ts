@@ -317,6 +317,36 @@ export class JsonRowSource implements RowSource {
   }
 }
 
+/** A number as a json document answers it: json spells no `NaN` and no infinity, so they are NULL. */
+function FiniteNumber(value: Compiled): Compiled {
+  if (value.type.kind !== "float") {
+    return value;
+  }
+  return {
+    sql: `(CASE WHEN abs(${value.sql}) < 'Infinity' THEN ${value.sql} END)`,
+    type: value.type,
+  };
+}
+
+/**
+ * Field access over a document whose members are still at hand, each read where it is rather than
+ * out of the document, with the value the document would answer.
+ */
+export class RecordRowSource extends JsonRowSource {
+  public constructor(private readonly document: Compiled) {
+    super(document);
+  }
+
+  public field(name: string, def?: Compiled): Compiled {
+    const parts = this.document.parts;
+    const index = parts?.names?.indexOf(name) ?? -1;
+    const member = parts?.values[index];
+    return member
+      ? WithDefault(FiniteNumber(member), def)
+      : super.field(name, def);
+  }
+}
+
 /**
  * The names a row of an external relation answers with, `_id` first when it has a key.
  *

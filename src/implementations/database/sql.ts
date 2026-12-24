@@ -17,6 +17,20 @@ export interface Compiled {
   type: SqlType;
   /** The column underneath, in its own type, where `sql` reads it converted (external relations only). */
   native?: NativeOperand;
+  /** What `sql` was assembled from, where it is a document or a list literal with a member. */
+  parts?: CompiledParts;
+}
+
+/**
+ * The members of a document or a list literal, each still in its own type.
+ *
+ * `names` holds the key of each value of a document, and is absent for a list. `rebuild` assembles
+ * the same literal out of other values, given in the same order.
+ */
+interface CompiledParts {
+  names?: string[];
+  values: Compiled[];
+  rebuild: (values: Compiled[]) => Compiled;
 }
 
 /**
@@ -86,6 +100,15 @@ export function QualifiedColumn(alias: string, column: string): string {
 /** Reads one static key out of a jsonb expression; the single spelling both DDL and queries use. */
 export function JsonKey(source: string, key: string): string {
   return `(${source} -> ${QuoteLiteral(key)})`;
+}
+
+/** An aggregate call over the rows that meet every condition of `kept`. */
+export function Filtered(call: string, kept: readonly string[] = []): string {
+  if (kept.length === 0) {
+    return call;
+  }
+  const conditions = kept.map((condition) => `(${condition})`);
+  return `${call} FILTER (WHERE ${conditions.join(" AND ")})`;
 }
 
 export function Param(

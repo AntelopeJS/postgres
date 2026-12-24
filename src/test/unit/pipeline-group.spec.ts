@@ -10,7 +10,7 @@ import type { Compiled } from "../../implementations/database/sql";
 
 import { BOOL } from "../../implementations/database/types";
 
-import { Render } from "../../implementations/database/render";
+import { FENCE_OFFSET, Render } from "../../implementations/database/render";
 import {
   type Applied,
   ApplySubqueries,
@@ -206,6 +206,57 @@ describe("what a group wraps", () => {
 
   it("refuses a write after it, the relation no longer knowing a table", () => {
     expect(() => Write(Deleting())).to.throw(NO_ORIGIN);
+  });
+});
+
+describe("the subselect a group reads a mapped record from", () => {
+  it("lets PostgreSQL see through it when every member is a column", () => {
+    const { relation } = ApplySubqueries(
+      Root()
+        .map((row) => ({ name: row.key("name"), age: row.key("age") }))
+        .group("name", (rows) => rows.sum("age")),
+    );
+    expect(relation.from).to.not.contain(FENCE_OFFSET);
+  });
+
+  it("is fenced when a member is computed, so that several aggregates compute it once", () => {
+    const { relation } = ApplySubqueries(
+      Root()
+        .map((row) => ({ name: row.key("name"), next: row.key("age").add(1) }))
+        .group("name", (rows) => [rows.min("next"), rows.max("next")]),
+    );
+    expect(relation.from).to.contain(`OFFSET ${FENCE_OFFSET}`);
+  });
+});
+
+describe("a group after a map, whose mapper collects its rows", () => {
+  const Mapped = () => Root().map((row) => ({ age: row.key("age") }));
+  const DOCUMENT_ROWS = "SELECT jsonb_build_object('age'";
+
+  it("reads the documents, which keeps the order of the rows it collects", () => {
+    const { relation } = ApplySubqueries(
+      Mapped().group("age", (rows, age) => ({
+        age,
+        nested: [rows.map((row) => row.key("age"))],
+      })),
+    );
+    expect(relation.from).to.contain(DOCUMENT_ROWS);
+  });
+
+  it("reads the documents when a filter picks the rows it collects", () => {
+    const { relation } = ApplySubqueries(
+      Mapped().group("age", (rows) =>
+        rows.filter((row) => row.key("age").gt(1)),
+      ),
+    );
+    expect(relation.from).to.contain(DOCUMENT_ROWS);
+  });
+
+  it("reads the members when the rows are deduped, since that sorts them", () => {
+    const { relation } = ApplySubqueries(
+      Mapped().group("age", (rows) => rows.distinct("age")),
+    );
+    expect(relation.from).to.not.contain(DOCUMENT_ROWS);
   });
 });
 

@@ -68,6 +68,15 @@ These queries answer instead of throwing, and the answer may not be the one you 
 | A payload `_id` is an _assertion_, so naming a different row's key answers `0`                             | It states which row you believe you addressed, and never what to write. Over a selection of many rows it is refused instead                                      |
 | `update(fn)` with an _expression_ body answers rows matched, where every other write answers rows modified | The modified test cannot be spelled for that one shape without evaluating the mapper twice per row                                                               |
 
+An `update(fn)` whose function returns an expression, such as `row.key("patch")` or `row.merge({ … })`, changes only the fields that the computed document names, as `update` with a document does. In that document:
+
+- A field set to `null` or `undefined` becomes `null`.
+- A field read from a member that the row does not hold becomes `null`, as in an object literal. The MongoDB backend keeps the stored value when `merge` reads such a member.
+- A value that does not have the type of its declared field becomes `null`.
+- The `_id` is ignored. The MongoDB backend refuses an `_id` that names another row.
+
+A document that is missing, `null` or not an object changes nothing. The MongoDB backend refuses a document that is not an object.
+
 ## Atomic single-record mutations
 
 `table.atomicMutation(id, request)` implements the atomic contract of `@antelopejs/interface-database`, in the range that the README compatibility table lists. `pnpm test` runs the interface's shared conformance suite against a real PostgreSQL, beside this module's own SQL, row-lock, storage, and fault tests.

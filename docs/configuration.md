@@ -35,6 +35,7 @@ The module uses the `pg` driver and leaves pooling to `pg.Pool`:
 - `construct` opens the pool and checks one connection, so a bad configuration fails at startup, not on the first query. An external instance where the catalog answers is the exception. See [A connection that fails at startup](./external-mode.md#a-connection-that-fails-at-startup).
 - Every pooled connection is pinned to `TimeZone = 'UTC'` and `DateStyle = 'ISO, MDY'`. A stored text value read as a date then resolves the same way whatever the server settings are.
 - `statementTimeoutMs` becomes the connection's `statement_timeout`. Schema convergence runs with it disabled on purpose, because one `CREATE INDEX` can take longer than a per-query budget.
+- When PostgreSQL refuses a read because it has no shared memory left for parallel workers, the module sends that read once more without them, so it answers but takes longer. Docker gives a container 64 MB of `/dev/shm`. A larger `shm_size` keeps the parallel plan.
 - `mode: "external"` serves tables that already exist in a database the module does not own. See [External mode](./external-mode.md). It refuses `schemaPrefix`, `migrations` and the three `change*` options by name, because none of them applies there. It also refuses an empty or missing `url`.
 - `migrations` controls how far registration may go. See [Schema convergence](./storage.md#schema-convergence).
 - `schemaPrefix` is for several applications that share one database.

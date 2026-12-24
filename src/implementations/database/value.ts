@@ -129,33 +129,59 @@ function DecodeArray(list: ListMember, context: DecodingContext): Compiled {
     const type = ArrayOf(UnifyAll(constant.map(ConstantType)));
     return { sql: Param(context.params, constant, OPAQUE).sql, type };
   }
-  const items = list
-    .items()
-    .map((item) => DecodeValue(item, context) ?? NULL_JSON);
-  const elem = UnifyAll(items.map((item) => item.type));
-  const parts = items.map((item) => Cast(item, OPAQUE).sql);
-  return { sql: `jsonb_build_array(${parts.join(", ")})`, type: ArrayOf(elem) };
+  return ListOf(
+    list.items().map((item) => DecodeValue(item, context) ?? NULL_JSON),
+  );
 }
 
-/** A document built from named members, each cast to jsonb; an absent member is left out. */
+function ListOf(values: Compiled[]): Compiled {
+  const elem = UnifyAll(values.map((value) => value.type));
+  const items = values.map((value) => Cast(value, OPAQUE).sql);
+  return {
+    sql: `jsonb_build_array(${items.join(", ")})`,
+    type: ArrayOf(elem),
+    parts: { values, rebuild: ListOf },
+  };
+}
+
+function RecordOf(names: string[], values: Compiled[]): Compiled {
+  const members: string[] = [];
+  const keyTypes: Record<string, SqlType> = {};
+  names.forEach((name, index) => {
+    const value = values[index];
+    members.push(QuoteLiteral(name), Cast(value, OPAQUE).sql);
+    keyTypes[name] = value.type;
+  });
+  const record: Compiled = {
+    sql: `jsonb_build_object(${members.join(", ")})`,
+    type: JsonOf(keyTypes),
+  };
+  if (names.length === 0) {
+    return record;
+  }
+  const rebuild = (others: Compiled[]) => RecordOf(names, others);
+  return { ...record, parts: { names, values, rebuild } };
+}
+
+/**
+ * A document built from named members, each cast to jsonb. An absent member is left out, unless the
+ * context names what to build it as.
+ */
 export function DecodeEntries(
   entries: [string, Member][],
   context: DecodingContext,
 ): Compiled {
-  const parts: string[] = [];
-  const keyTypes: Record<string, SqlType> = {};
+  const names: string[] = [];
+  const values: Compiled[] = [];
   for (const [name, item] of entries) {
-    const compiled = DecodeValue(item, context);
+    const compiled = DecodeValue(item, context) ?? context.undefinedMember;
     if (!compiled) {
       continue;
     }
-    parts.push(QuoteLiteral(name), Cast(compiled, OPAQUE).sql);
-    keyTypes[name] = compiled.type;
+    names.push(name);
+    values.push(compiled);
   }
-  return {
-    sql: `jsonb_build_object(${parts.join(", ")})`,
-    type: JsonOf(keyTypes),
-  };
+  return RecordOf(names, values);
 }
 
 const FUNCTION_STAGE = "func";

@@ -3,6 +3,7 @@ import assert from "node:assert";
 import { PhysicalType, TEXT } from "./types";
 import {
   type Compiled,
+  Filtered,
   QualifiedColumn,
   QuoteIdentifier,
   QuoteLiteral,
@@ -93,11 +94,10 @@ export function WalkColumn(alias: string, name: string): string {
  * nested query the caller never ordered — and never where a walk decided one.
  *
  * `distinct` dedups the elements, which is what a group's sub-stream asks for after a `distinct`
- * stage. It lives here rather than in that caller for the reason above and for one more that no
- * test can reach: a group is never empty, so a local `jsonb_agg(DISTINCT …)` would be free to drop
- * the `COALESCE` and nothing would ever observe the difference.
+ * stage, and `kept` narrows the rows, as {@link Filtered} does. A group itself is never empty, but a
+ * filter can keep none of its rows, which the `COALESCE` then answers.
  *
- * The two channels are mutually exclusive, and the assertion is what says so at the one place that
+ * An order and a dedup are mutually exclusive, and the assertion is what says so at the one place that
  * can: `jsonb_agg(DISTINCT x ORDER BY y)` requires `y` to appear in the argument list, so a caller
  * ordering by anything else is `42P10` rather than a wrong answer. Nothing asks for both — a
  * sub-stream refuses `orderBy` outright, and a nested query never dedups here.
@@ -106,6 +106,7 @@ export function Collected(
   order: string | undefined,
   target: string,
   distinct = false,
+  kept?: readonly string[],
 ): string {
   assert(
     !distinct || order === undefined,
@@ -113,7 +114,8 @@ export function Collected(
   );
   const deduped = distinct ? "DISTINCT " : "";
   const ordered = order === undefined ? "" : ` ORDER BY ${order}`;
-  return `COALESCE(jsonb_agg(${deduped}${target}${ordered}), ${EMPTY_ARRAY})`;
+  const collected = `jsonb_agg(${deduped}${target}${ordered})`;
+  return `COALESCE(${Filtered(collected, kept)}, ${EMPTY_ARRAY})`;
 }
 
 export interface ElementWalk {

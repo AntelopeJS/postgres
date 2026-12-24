@@ -504,3 +504,28 @@ describe("what the database refuses on a write to an external relation", () => {
     expect(failure.constraint).to.equal("w_accounts_revenue_check");
   });
 });
+
+describe("grouping the mapped rows of an external relation", () => {
+  before(async function () {
+    this.timeout(REGISTRATION_TIMEOUT_MS);
+    sales = await RegisterSales();
+    await Reset();
+  });
+
+  after(Reset);
+
+  it("keeps apart the spellings of a citext column that a mapped group reads", async () => {
+    await Table("w_accounts")
+      .insert([
+        { code: "c1", email: "Ann@x.io" },
+        { code: "c2", email: "ann@x.io" },
+      ])
+      .run();
+    const emails = await Table("w_accounts")
+      .filter((row) => row.key("code").match("^c[12]$"))
+      .map((row) => ({ email: row.key("email") }))
+      .group("email", (_rows, email) => email)
+      .run();
+    expect(emails).to.have.members(["Ann@x.io", "ann@x.io"]);
+  });
+});

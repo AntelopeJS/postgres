@@ -3,69 +3,35 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../logger";
 import { ReadTable } from "./introspect";
-import { SchemaName } from "./identifier";
+import { SchemaName, TableName } from "./identifier";
 import { REGISTRY_SCHEMA } from "./utils";
 import type { SchemaModel } from "./fields";
 import { REGISTRY_STATEMENTS } from "./instances";
 import { GetOptions, type MigrationMode } from "../../config";
 import { CHANGE_LOG_STATEMENTS, TriggerStatements } from "./changes";
-import {
-  AcquireClient,
-  GetPool,
-  Query,
-  RegisterBeforeDisconnect,
-} from "../../connection";
+import { GetPool } from "../../connection";
 import { BuildSchemaPlan, CreateSchemaSql, type TablePlan } from "./ddl";
-import { PlanIndexStatements, PlanTable } from "./convergence";
+import { PlanTable } from "./convergence";
+import {
+  InTransaction,
+  LockKey,
+  RetryWhileLocked,
+  RunEach,
+  TryTableLocks,
+} from "./converge-client";
 
 const DUPLICATE_OBJECT_CODES = new Set(["23505", "42P06", "42P07", "42710"]);
 const CONVERGENCE_RETRIES = 2;
 
-const BEGIN = "BEGIN";
-const COMMIT = "COMMIT";
-const ROLLBACK = "ROLLBACK";
-const UNLIMITED_STATEMENT_TIMEOUT = "SET LOCAL statement_timeout = 0";
-const TRANSACTION_PROLOGUE = [BEGIN, UNLIMITED_STATEMENT_TIMEOUT];
-
 const TABLES_LOCK_NAMESPACE = "antelopejs:converge:tables:";
-const INDEXES_LOCK_NAMESPACE = "antelopejs:converge:indexes:";
 const TABLES_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
-const TRY_INDEXES_LOCK_SQL =
-  "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked";
-const INDEXES_UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtextextended($1, 0))";
-const CANCEL_BACKEND_SQL = "SELECT pg_cancel_backend($1)";
-const BACKEND_PID_SQL = "SELECT pg_backend_pid() AS pid";
-const UNLIMITED_SESSION_STATEMENT_TIMEOUT = "SET statement_timeout = 0";
-const RESTORE_SESSION_STATEMENT_TIMEOUT = "RESET statement_timeout";
 
-interface LockRow {
-  locked: boolean;
-}
-
-interface PidRow {
-  pid: number;
-}
-
-/** A background index phase: the client holding its lock, its backend, and whether to stop. */
-interface IndexBuild {
-  readonly client: PoolClient;
-  pid: number;
-  isStopping: boolean;
-}
-
-/** What converging a schema's tables changes, and what it declined to change. */
+/** What converging a schema's tables changes, the existing tables among them, and what it declined. */
 interface SchemaChanges {
+  alteredTables: string[];
   statements: string[];
   warnings: string[];
 }
-
-const INDEX_BUILD_STOPPED = new Error(
-  "PostgreSQL index build stopped: the adapter is disconnecting",
-);
-
-const ABORTED_TRANSACTION = new Error(
-  "PostgreSQL client discarded: its migration transaction could not be rolled back",
-);
 
 /**
  * Everything `__antelope` holds, applied as one transaction the first time a pool needs any of it.
@@ -85,8 +51,6 @@ const warned = new Set<string>();
 let registryReady: Promise<void> | undefined;
 let registryFor: Pool | undefined;
 const triggersReady = new Map<string, Promise<void>>();
-const indexBuilds = new Set<IndexBuild>();
-const indexPhases = new Set<Promise<void>>();
 
 function IsDuplicateObject(err: Error): boolean {
   if (err instanceof DatabaseError) {
@@ -112,76 +76,27 @@ async function RetryOnDuplicateObject<T>(work: () => Promise<T>): Promise<T> {
   return work();
 }
 
-function Describe(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
-function MigrationError(
-  schemaName: string,
-  statement: string,
-  cause: unknown,
-): Error {
-  return new Error(
-    `Migrating schema '${schemaName}' failed on statement: ${statement} — ${Describe(cause)}`,
-    { cause },
-  );
-}
-
-/** Runs each statement on its own, in order, naming the one that failed. */
-async function RunEach(
+/** Waits for the schema's tables lock, which the transaction holds until it ends. */
+async function LockTables(
   client: PoolClient,
   schemaName: string,
-  statements: readonly string[],
 ): Promise<void> {
-  for (const statement of statements) {
-    try {
-      await client.query(statement);
-    } catch (err) {
-      throw MigrationError(schemaName, statement, err);
-    }
-  }
-}
-
-async function Rollback(client: PoolClient): Promise<boolean> {
-  try {
-    await client.query(ROLLBACK);
-    return true;
-  } catch {
-    return false;
-  }
+  await client.query(
+    TABLES_LOCK_SQL,
+    LockKey(TABLES_LOCK_NAMESPACE, schemaName),
+  );
 }
 
 /**
- * Runs work as one transaction on one client, held for its duration.
- * Nothing in between may touch the pool, and a client whose `ROLLBACK` missed is destroyed.
+ * Applies the bootstrap, one process at a time. `CREATE OR REPLACE FUNCTION` rewrites its catalog
+ * row even when nothing changed, and PostgreSQL fails a second process that rewrites it meanwhile
+ * with `tuple concurrently updated`.
  */
-async function InTransaction(
-  schemaName: string,
-  work: (client: PoolClient) => Promise<void>,
-): Promise<void> {
-  const client = await AcquireClient();
-  try {
-    await RunEach(client, schemaName, TRANSACTION_PROLOGUE);
-    await work(client);
-    await RunEach(client, schemaName, [COMMIT]);
-  } catch (err) {
-    const rolledBack = await Rollback(client);
-    client.release(rolledBack ? undefined : ABORTED_TRANSACTION);
-    throw err;
-  }
-  client.release();
-}
-
-async function Apply(
-  schemaName: string,
-  statements: readonly string[],
-): Promise<void> {
-  if (statements.length === 0) {
-    return;
-  }
-  await InTransaction(schemaName, (client) =>
-    RunEach(client, schemaName, statements),
-  );
+function Bootstrap(): Promise<void> {
+  return InTransaction(REGISTRY_SCHEMA, async (client) => {
+    await LockTables(client, REGISTRY_SCHEMA);
+    await RunEach(client, REGISTRY_SCHEMA, BOOTSTRAP_STATEMENTS);
+  });
 }
 
 function EnsureRegistry(): Promise<void> {
@@ -190,15 +105,15 @@ function EnsureRegistry(): Promise<void> {
     return registryReady;
   }
   triggersReady.clear();
-  const pending: Promise<void> = RetryOnDuplicateObject(() =>
-    Apply(REGISTRY_SCHEMA, BOOTSTRAP_STATEMENTS),
-  ).catch((err: unknown) => {
-    if (registryReady === pending) {
-      registryReady = undefined;
-      registryFor = undefined;
-    }
-    throw err;
-  });
+  const pending: Promise<void> = RetryOnDuplicateObject(Bootstrap).catch(
+    (err: unknown) => {
+      if (registryReady === pending) {
+        registryReady = undefined;
+        registryFor = undefined;
+      }
+      throw err;
+    },
+  );
   registryReady = pending;
   registryFor = pool;
   return pending;
@@ -209,7 +124,17 @@ async function InstallTriggers(
   tableId: string,
 ): Promise<void> {
   await EnsureRegistry();
-  await Apply(SchemaName(schemaId), TriggerStatements(schemaId, tableId));
+  const schemaName = SchemaName(schemaId);
+  const statements = TriggerStatements(schemaId, tableId);
+  await RetryWhileLocked(() =>
+    InTransaction(schemaName, async (client) => {
+      if (!(await TryTableLocks(client, schemaName, [TableName(tableId)]))) {
+        return false;
+      }
+      await RunEach(client, schemaName, statements);
+      return true;
+    }),
+  );
 }
 
 /**
@@ -274,12 +199,16 @@ async function PlanSchema(
   mode: MigrationMode,
 ): Promise<SchemaChanges> {
   const merged: SchemaChanges = {
+    alteredTables: [],
     statements: SeedStatements(schemaName),
     warnings: [],
   };
   for (const plan of plans) {
     const actual = await ReadTable(client, schemaName, plan.table);
     const table = PlanTable(schemaName, plan, actual, mode);
+    if (actual.columns.length > 0 && table.statements.length > 0) {
+      merged.alteredTables.push(plan.table);
+    }
     merged.statements.push(...table.statements);
     merged.warnings.push(...table.warnings);
   }
@@ -298,41 +227,36 @@ function ReportConvergence(schemaName: string, changed: number): void {
   Logger.Info(`converged schema '${schemaName}' in ${changed} statements`);
 }
 
-function ReportIndexBuilds(schemaName: string, applied: number): void {
-  if (applied <= NOTHING_TO_CONVERGE) {
-    return;
-  }
-  Logger.Info(
-    `converged the indexes of schema '${schemaName}' in ${applied} statements`,
-  );
-}
-
-function LockKey(namespace: string, schemaName: string): string[] {
-  return [`${namespace}${schemaName}`];
-}
-
-/** Plans and applies the schema, its tables and columns, holding the schema's tables lock. */
+/**
+ * Plans and applies the schema, its tables and columns, holding the schema's tables lock. Answers
+ * false, having changed nothing, when an index is being built on a table it has to alter.
+ */
 function ConvergeTablesLocked(
   schemaName: string,
   plans: readonly TablePlan[],
-): Promise<void> {
+  isCurrent: () => boolean,
+): Promise<boolean> {
   const baseline = SeedStatements(schemaName).length;
   return InTransaction(schemaName, async (client) => {
-    await client.query(
-      TABLES_LOCK_SQL,
-      LockKey(TABLES_LOCK_NAMESPACE, schemaName),
-    );
+    await LockTables(client, schemaName);
+    if (!isCurrent()) {
+      return true;
+    }
     const mode = GetOptions().migrations;
     const changes = await PlanSchema(client, schemaName, plans, mode);
+    if (!(await TryTableLocks(client, schemaName, changes.alteredTables))) {
+      return false;
+    }
     await RunEach(client, schemaName, changes.statements);
     ReportConvergence(schemaName, changes.statements.length - baseline);
     WarnOnce(changes.warnings);
+    return true;
   });
 }
 
 /**
  * Brings a registered schema's PostgreSQL schema, tables and columns in line with its definition,
- * and answers the table plans {@link BuildIndexes} converges the secondary indexes from.
+ * and answers the table plans `BuildIndexes` converges the secondary indexes from.
  *
  * The desired plan is a pure function of the definition, so it is built once up front and the
  * retried region is introspect, diff and apply — only the catalog state can go stale between
@@ -340,157 +264,35 @@ function ConvergeTablesLocked(
  *
  * Processes converging the same schema take turns through a transaction-scoped advisory lock per
  * schema, awaited with `pg_advisory_xact_lock`, and the one that goes second re-reads the catalog
- * and finds nothing left to do. Blocking on it is safe because its holder never builds an index
- * concurrently, and the lock ends with the transaction, so a process that dies mid-way releases it.
+ * and finds nothing left to do. Blocking on it is safe because its holder neither builds an index
+ * concurrently nor waits for one, and the lock ends with the transaction, so a process that dies
+ * mid-way releases it.
  *
  * A duplicate-object failure means something outside that lock — a process on an older version of
  * this adapter — created an object between the introspection and the DDL, which makes the diff
  * stale rather than the statements retryable, so the whole convergence is what gets attempted
  * again.
+ *
+ * Definitions of one schema sent close together reach the lock in any order. `isCurrent` is asked
+ * once the lock is held, and a definition replaced by then applies nothing: under `destructive` it
+ * would drop the columns its replacement has just added.
+ *
+ * A definition that alters a table waits for the index being built on it, see
+ * {@link TryTableLocks}; one that only creates tables does not.
  */
 export async function ConvergeTables(
   schemaId: string,
   schema: SchemaDefinition,
   model: SchemaModel,
+  isCurrent: () => boolean = () => true,
 ): Promise<TablePlan[]> {
   const schemaName = SchemaName(schemaId);
   const plans = BuildSchemaPlan(schema, model);
   await EnsureRegistry();
-  await RetryOnDuplicateObject(() => ConvergeTablesLocked(schemaName, plans));
+  await RetryWhileLocked(() =>
+    RetryOnDuplicateObject(() =>
+      ConvergeTablesLocked(schemaName, plans, isCurrent),
+    ),
+  );
   return plans;
 }
-
-async function PlanIndexPhase(
-  client: PoolClient,
-  schemaName: string,
-  plans: readonly TablePlan[],
-): Promise<string[]> {
-  const statements: string[] = [];
-  for (const plan of plans) {
-    const actual = await ReadTable(client, schemaName, plan.table);
-    statements.push(...PlanIndexStatements(schemaName, plan, actual));
-  }
-  return statements;
-}
-
-/** Runs the index statements one by one, stopping between two when shutdown asked it to. */
-async function RunIndexStatements(
-  build: IndexBuild,
-  schemaName: string,
-  statements: readonly string[],
-): Promise<void> {
-  for (const statement of statements) {
-    if (build.isStopping) {
-      throw INDEX_BUILD_STOPPED;
-    }
-    await RunEach(build.client, schemaName, [statement]);
-  }
-}
-
-async function TryIndexesLock(
-  client: PoolClient,
-  key: readonly string[],
-): Promise<boolean> {
-  const result = await client.query<LockRow>(TRY_INDEXES_LOCK_SQL, [...key]);
-  return result.rows[0].locked;
-}
-
-/** Converges the indexes under the schema's indexes lock, or does nothing when another holds it. */
-async function BuildIndexesLocked(
-  build: IndexBuild,
-  schemaName: string,
-  plans: readonly TablePlan[],
-): Promise<void> {
-  const { client } = build;
-  const key = LockKey(INDEXES_LOCK_NAMESPACE, schemaName);
-  await client.query(UNLIMITED_SESSION_STATEMENT_TIMEOUT);
-  if (await TryIndexesLock(client, key)) {
-    const statements = await PlanIndexPhase(client, schemaName, plans);
-    await RunIndexStatements(build, schemaName, statements);
-    await client.query(INDEXES_UNLOCK_SQL, key);
-    ReportIndexBuilds(schemaName, statements.length);
-  }
-  await client.query(RESTORE_SESSION_STATEMENT_TIMEOUT);
-}
-
-function AsError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(Describe(cause));
-}
-
-async function BackendPid(client: PoolClient): Promise<number> {
-  const result = await client.query<PidRow>(BACKEND_PID_SQL);
-  return result.rows[0].pid;
-}
-
-/**
- * Runs the index phase on a client of its own; a failure destroys the client, which releases the
- * session lock with it. A build shutdown stopped settles quietly, and is repaired by the next one.
- */
-async function RunIndexPhase(
-  schemaName: string,
-  plans: readonly TablePlan[],
-): Promise<void> {
-  const client = await AcquireClient();
-  const build: IndexBuild = { client, pid: 0, isStopping: false };
-  indexBuilds.add(build);
-  try {
-    build.pid = await BackendPid(client);
-    await BuildIndexesLocked(build, schemaName, plans);
-  } catch (err) {
-    client.release(AsError(err));
-    if (build.isStopping) {
-      return;
-    }
-    throw err;
-  } finally {
-    indexBuilds.delete(build);
-  }
-  client.release();
-}
-
-/**
- * Converges a schema's secondary indexes, once {@link ConvergeTables} has converged its tables.
- *
- * Meant to run in the background: queries never wait for it, and their results never depend on
- * whether an index exists yet. The answer never rejects — a failure is logged, and whatever it left
- * behind is repaired by the next registration.
- *
- * Every index is built with `CREATE INDEX CONCURRENTLY`, so writes keep flowing while it builds,
- * and an index a failed build left `INVALID` is dropped and built again. The phase is serialized
- * across processes by a session advisory lock per schema, taken with a single
- * `pg_try_advisory_lock`: when another process holds it, that process is already converging the
- * same indexes and this phase does nothing. It is never awaited, because a backend blocked in
- * `pg_advisory_lock` holds a snapshot the holder's `CREATE INDEX CONCURRENTLY` would wait out. The
- * lock is held on a dedicated client with no statement timeout, since a build lasts as long as the
- * table is large; that client is destroyed on failure and its backend cancelled on disconnect, so
- * neither leaves the lock held.
- */
-export function BuildIndexes(
-  schemaId: string,
-  plans: readonly TablePlan[],
-): Promise<void> {
-  const schemaName = SchemaName(schemaId);
-  const phase = RunIndexPhase(schemaName, plans).catch((err: unknown) => {
-    Logger.Error(
-      `Building the indexes of schema '${schemaName}' failed; the next registration retries it`,
-      err,
-    );
-  });
-  indexPhases.add(phase);
-  void phase.finally(() => indexPhases.delete(phase));
-  return phase;
-}
-
-/** Cancels every running index build and waits for each to hand its client back. */
-async function StopIndexBuilds(): Promise<void> {
-  const running = [...indexBuilds];
-  for (const build of running) {
-    build.isStopping = true;
-  }
-  await Promise.allSettled(
-    running.map((build) => Query(CANCEL_BACKEND_SQL, [build.pid])),
-  );
-  await Promise.allSettled(indexPhases);
-}
-
-RegisterBeforeDisconnect(StopIndexBuilds);

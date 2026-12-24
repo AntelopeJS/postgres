@@ -298,6 +298,7 @@ function PlanIndexes(
   schemaName: string,
   plan: TablePlan,
   actual: readonly ActualIndex[],
+  keepsUndeclared = false,
 ): string[] {
   const found = new Map(actual.map((index) => [index.name, index]));
   const managed = new Set<string>();
@@ -311,7 +312,7 @@ function PlanIndexes(
     };
     statements.push(...PlanIndexBuild(schemaName, plan, index, state));
   }
-  for (const index of actual) {
+  for (const index of keepsUndeclared ? [] : actual) {
     if (!managed.has(index.name) && IsAdapterIndex(index.signature)) {
       statements.push(DropIndexConcurrentlySql(schemaName, index.name));
     }
@@ -322,13 +323,15 @@ function PlanIndexes(
 /**
  * The concurrent index statements that converge a table whose columns already converged, in the
  * order {@link ConvergencePlan} lays out. Pure; a table the catalog does not hold has no index yet.
+ * `keepsUndeclared` leaves out the drops, for a definition that may not be the newest one.
  */
 export function PlanIndexStatements(
   schemaName: string,
   plan: TablePlan,
   actual: ActualTable,
+  keepsUndeclared: boolean,
 ): string[] {
-  return PlanIndexes(schemaName, plan, actual.indexes);
+  return PlanIndexes(schemaName, plan, actual.indexes, keepsUndeclared);
 }
 
 /**

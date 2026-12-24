@@ -34,7 +34,7 @@ function Aggregated(relation: Relation, context: DecodingContext): Compiled {
   };
 }
 
-const ARG_STAGE = "arg";
+export const ARG_STAGE = "arg";
 
 /** A lambda parameter bound to a compilation of its own, with the rest of the stages handed to it. */
 function ProvidedSubquery(
