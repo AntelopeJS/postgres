@@ -8,7 +8,7 @@ import type { ExternalRelation } from "./fields";
 import { FIRST_OPERAND } from "./stage";
 import { KeylessRefusal } from "./external-refusals";
 import { SetProjection } from "./relation";
-import { Render } from "./render";
+import { Render, RenderOverWrittenRow } from "./render";
 import { ID_COLUMN, OptionsOf, type QueryStage } from "./utils";
 import { QualifiedColumn, QuoteIdentifier } from "./sql";
 import {
@@ -151,8 +151,12 @@ function Assertion(asserted: AssertedKey, context: DecodingContext): string {
 }
 
 /**
- * The rows the read pipeline selected, by their key: the relation projects its native key — the
- * bare columns, so the client's key index serves the semi-join — or, past a wrap that hid them, `_id`.
+ * The rows the read pipeline selected, by their key: the relation projects its native key, the bare
+ * columns, or, past a wrap that hid them, `_id`.
+ *
+ * A single column is compared with an array of the keys, which PostgreSQL fills once whatever the
+ * table's statistics say, and which the key's index can serve. A semi-join can read the selection
+ * again for each row of the table, and does when the statistics count about one row.
  */
 function KeyOfSelected(target: WriteTarget, key: ColumnDescriptor[]): string {
   const relation = target.relation;
@@ -162,19 +166,33 @@ function KeyOfSelected(target: WriteTarget, key: ColumnDescriptor[]): string {
     id.native ? { ...id, sql: id.native.sql } : id,
   );
   const selected = `(${Render(projected)}) AS ${SOURCE_ALIAS}`;
-  if (id.native && key.length > 1) {
-    const row = `ROW(${key.map((part) => WriteColumn(part.column)).join(", ")})`;
-    return `EXISTS (SELECT 1 FROM ${selected} WHERE ${SOURCE_ALIAS}.${OUTPUT} = ${row})`;
+  const value = `${SOURCE_ALIAS}.${OUTPUT}`;
+  if (key.length === 1) {
+    const convert = ConversionFor(key[0]);
+    assert(convert, `Key column "${key[0].column}" has no conversion`);
+    const native = id.native ? value : convert(value, "=");
+    return `(${WriteColumn(key[0].column)} = ANY (ARRAY(SELECT ${native} FROM ${selected})))`;
   }
-  const written = id.native ? WriteColumn(key[0].column) : IdOfWrittenRow(key);
-  return `(${written} IN (SELECT ${SOURCE_ALIAS}.${OUTPUT} FROM ${selected}))`;
+  if (id.native) {
+    const row = `ROW(${key.map((part) => WriteColumn(part.column)).join(", ")})`;
+    return `EXISTS (SELECT 1 FROM ${selected} WHERE ${value} = ${row})`;
+  }
+  return `(${IdOfWrittenRow(key)} IN (SELECT ${value} FROM ${selected}))`;
+}
+
+/**
+ * The conditions of a selection that filters after its bounds, on the row being written, which
+ * PostgreSQL checks again when the write waited for a transaction that changed the row.
+ */
+function StillSelected({ relation }: WriteTarget): string[] {
+  return relation.within ? [`EXISTS (${RenderOverWrittenRow(relation)})`] : [];
 }
 
 function ConditionsOf(target: WriteTarget, key: ColumnDescriptor[]): string[] {
   const external = ExternalOf(target);
   const table = QualifiedName(external.schema, external.table);
   return RowsOf(table, target.relation, () => ({
-    conditions: [KeyOfSelected(target, key)],
+    conditions: [KeyOfSelected(target, key), ...StillSelected(target)],
   })).conditions;
 }
 

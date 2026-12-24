@@ -126,6 +126,8 @@ export interface Relation {
   source: RowSource;
   projection?: Compiled;
   origin?: TableOrigin;
+  /** The relation that `from` renders as a subselect, whose rows this one reads. */
+  within?: Relation;
   /** The source a plain projection renamed — see {@link SetPlainProjection}. */
   projectedFrom?: RowSource;
   /** The projection, where a `map` built it as a document whose members are known. */
