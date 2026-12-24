@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.4.13
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.12...v0.4.13)
+
+### 🚀 Enhancements
+
+- Event store: logs and events in an opt-in database ([#186](https://github.com/AntelopeJS/postgres/pull/186))
+
+### 🏡 Chore
+
+- **reaper:** Stop exporting StopReaper ([#183](https://github.com/AntelopeJS/postgres/pull/183))
+- **deps:** Update antelopejs packages ([#184](https://github.com/AntelopeJS/postgres/pull/184))
+- **deps:** Update non-major dependencies ([#169](https://github.com/AntelopeJS/postgres/pull/169))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ### Upgrade notes
 
 - `update(fn)` keeps the fields that a computed document does not name ([#172](https://github.com/AntelopeJS/postgres/pull/172)). Up to 0.4.12, when the function returned a document that the database computes, the update set every declared field that the document did not name to `NULL`, and removed every such undeclared field. A document that the row did not hold emptied the whole row.
