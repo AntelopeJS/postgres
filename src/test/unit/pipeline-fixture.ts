@@ -485,28 +485,16 @@ export function WrittenSql(written: Written): string {
   return written.statement.sql;
 }
 
-/** The alias a write statement gives the table it targets, which is the compiler's own. */
-const WRITE_ALIAS = "w0";
-
 /** The alias the identity target's wrap claims when the pipeline spent none before it. */
 const WRAP_ALIAS = "t1";
 
-/**
- * The `WHERE` predicate every write that targets by identity compiles to, over one rendering.
- *
- * Transcribed once rather than per spec file: `update`, `replace` and `delete` reach it through the
- * same `IdentityTarget`, so three copies would let a change to the predicate stay green in two of
- * them. The wrap's alias is a parameter because it is whatever the alias counter had left — a
- * relation the pipeline wrapped, or a `SET` list that compiled a derived table, has already spent
- * one.
- */
 export function IdentityPredicate(
   rendered: string,
   alias = WRAP_ALIAS,
 ): string {
   const key = `"${alias}"."_instance", "${alias}"."_id"`;
   return (
-    `("${WRITE_ALIAS}"."_instance", "${WRITE_ALIAS}"."_id") IN` +
+    `("${ROOT_ALIAS}"."_instance", "${ROOT_ALIAS}"."_id") IN` +
     ` (SELECT ${key} FROM (${rendered}) AS "${alias}")`
   );
 }
@@ -518,7 +506,7 @@ export function IdentityPredicate(
  * the same statement builder, so a second copy would let a change stay green in one of them.
  */
 export function AssertedIdentity(param: string): string {
-  return `("${WRITE_ALIAS}"."_id" = (${param}::text))`;
+  return `("${ROOT_ALIAS}"."_id" = (${param}::text))`;
 }
 
 /** One assignment of a `SET` list, split back into the two halves the conjunct reads apart. */
@@ -568,21 +556,14 @@ function SplitAssignments(assignments: string): WrittenColumn[] {
  */
 export function UnchangedRows(assignments: string): string {
   const written = SplitAssignments(assignments);
-  const columns = written.map((one) => `"${WRITE_ALIAS}".${one.column}`);
+  const columns = written.map((one) => `"${ROOT_ALIAS}".${one.column}`);
   const values = written.map((one) => one.value);
   return `((${columns.join(", ")}) IS DISTINCT FROM (${values.join(", ")}))`;
 }
 
-/** The one row a `get` selects, as the identity target renders it. */
-export const SELECTED_ROW =
-  `SELECT ${ROW_COLUMNS} ${FROM_TABLE}` +
-  ` WHERE ("${ROOT_ALIAS}"."_instance" = ($1::text))` +
-  ` AND ("${ROOT_ALIAS}"."_id" = ($2::text))`;
+export const EVERY_ROW_CONDITIONS = `("${ROOT_ALIAS}"."_instance" = ($1::text))`;
 
-/** Every row of the instance, which is what a write with no selection in front of it targets. */
-export const EVERY_ROW =
-  `SELECT ${ROW_COLUMNS} ${FROM_TABLE}` +
-  ` WHERE ("${ROOT_ALIAS}"."_instance" = ($1::text))`;
+export const SELECTED_ROW_CONDITIONS = `${EVERY_ROW_CONDITIONS} AND ("${ROOT_ALIAS}"."_id" = ($2::text))`;
 
 /**
  * Asserts the bind ledger over a list of compiled writes.

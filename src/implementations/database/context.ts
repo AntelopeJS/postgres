@@ -59,6 +59,9 @@ export interface Compilers {
 
 const ALIAS_PREFIX = "t";
 
+/** The first alias a context hands out, which the root of the query takes. */
+export const ROOT_ALIAS = `${ALIAS_PREFIX}0`;
+
 /**
  * Mutable state shared by every layer compiling a single statement: the parameter list, the
  * table alias counter and the bindings of lambda parameters.

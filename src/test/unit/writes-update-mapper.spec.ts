@@ -2,9 +2,8 @@ import { expect } from "chai";
 
 import {
   CrossInstanceRoot,
-  EVERY_ROW,
+  EVERY_ROW_CONDITIONS,
   expectBalancedLedger,
-  IdentityPredicate,
   LOGS_TABLE,
   LogsRoot,
   NOTES_TABLE,
@@ -34,12 +33,8 @@ const SLICE_COUNT = 2;
 
 const MEMBER = 1;
 
-/** The derived table a mapper's document is held in, and the identity wrap that follows it. */
 const MAPPED_HELD = "t1";
 
-const MAPPED_WRAP = "t2";
-
-/** The same two, for a body that spent an alias of its own before the assignment was built. */
 const MERGED_HELD = "t1";
 
 const MERGED_MAPPED = "t2";
@@ -56,8 +51,8 @@ const RETURNS_NOTHING = () => undefined;
  * means spelling that table a second time in the `WHERE` — so the mapper's expression body answers
  * rows matched where every other path answers rows modified.
  */
-function Assigns(assignments: string, alias?: string): string {
-  return `${UPDATE} ${assignments} WHERE ${IdentityPredicate(EVERY_ROW, alias)}`;
+function Assigns(assignments: string): string {
+  return `${UPDATE} ${assignments} WHERE ${EVERY_ROW_CONDITIONS}`;
 }
 
 function Member(alias: string, name: string): string {
@@ -75,7 +70,7 @@ function MappedExtra(alias: string): string {
 
 /** What a column holds after a mapper: its member where the document names it, else its own value. */
 function Named(alias: string, column: string, read: string): string {
-  return `(CASE WHEN ${Member(alias, column)} IS NULL THEN "w0"."${column}" ELSE ${read} END)`;
+  return `(CASE WHEN ${Member(alias, column)} IS NULL THEN "t0"."${column}" ELSE ${read} END)`;
 }
 
 /**
@@ -128,7 +123,7 @@ function Mapped(body: string, alias: string): string {
 
 /** The one merge `doc.merge({ x: 1 })` compiles to, held in a derived table of its own. */
 function Merged(alias: string): string {
-  const value = `${PeopleDocument("w0")} || ${MERGED_MEMBER}`;
+  const value = `${PeopleDocument("t0")} || ${MERGED_MEMBER}`;
   return (
     `(SELECT "${alias}"."merged" FROM (SELECT ${value} AS "merged")` +
     ` AS "${alias}" WHERE jsonb_typeof("${alias}"."merged") = 'object')`
@@ -141,7 +136,7 @@ describe("the update statement's mapper, whose body is a document", () => {
       Root().update((doc) => ({ age: doc.key("age").add(RAISE) })),
     );
     expect(Sql(written)).to.equal(
-      Changes('"age" = ("w0"."age" + ($2::double precision))'),
+      Changes('"age" = ("t0"."age" + ($2::double precision))'),
     );
     expect(Sql(written)).to.not.contain("jsonb_build_object");
     expect(Sql(written)).to.not.contain('"_extra" ->');
@@ -154,7 +149,7 @@ describe("the update statement's mapper, whose body is a document", () => {
     expect(Sql(written)).to.equal(
       Changes(
         `"_extra" = (${EXISTING_EXTRA} ||` +
-          ` jsonb_build_object('nickname', to_jsonb("w0"."name")))`,
+          ` jsonb_build_object('nickname', to_jsonb("t0"."name")))`,
       ),
     );
   });
@@ -177,9 +172,7 @@ describe("the update statement's mapper, whose body is a document", () => {
 describe("the update statement's mapper, whose body is an expression", () => {
   it("assigns every column at once from one evaluation of the body", () => {
     const written = Write(Root().update((doc) => doc.key("meta")));
-    expect(Sql(written)).to.equal(
-      Assigns(Mapped('"w0"."meta"', MAPPED_HELD), MAPPED_WRAP),
-    );
+    expect(Sql(written)).to.equal(Assigns(Mapped('"t0"."meta"', MAPPED_HELD)));
   });
 
   it("spells the body exactly once, however many columns read it back", () => {
@@ -200,8 +193,8 @@ describe("the update statement's mapper, whose body is an expression", () => {
       NotesRoot().update((doc) => doc.merge({ x: MEMBER })),
     );
     expect(Sql(written)).to.contain(
-      `UPDATE ${NOTES_TABLE} AS "w0" SET ("summ", "_extra") = (SELECT (CASE WHEN` +
-        ` ${Member(MERGED_MAPPED, "summary")} IS NULL THEN "w0"."summ" ELSE (CASE WHEN` +
+      `UPDATE ${NOTES_TABLE} AS "t0" SET ("summ", "_extra") = (SELECT (CASE WHEN` +
+        ` ${Member(MERGED_MAPPED, "summary")} IS NULL THEN "t0"."summ" ELSE (CASE WHEN` +
         ` jsonb_typeof(("${MERGED_MAPPED}"."doc" -> 'summary')) = 'string'`,
     );
   });
@@ -209,7 +202,7 @@ describe("the update statement's mapper, whose body is an expression", () => {
   it("assigns a bare column where the table declares no fields of its own", () => {
     const written = Write(LogsRoot().update((doc) => doc.merge({ x: MEMBER })));
     expect(Sql(written)).to.contain(
-      `UPDATE ${LOGS_TABLE} AS "w0" SET "_extra" = (SELECT (${EXISTING_EXTRA} || COALESCE(`,
+      `UPDATE ${LOGS_TABLE} AS "t0" SET "_extra" = (SELECT (${EXISTING_EXTRA} || COALESCE(`,
     );
     expect(Sql(written)).to.not.contain('("_extra") =');
   });

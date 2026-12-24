@@ -33,6 +33,7 @@ import {
   WaitForUniqueIndexes,
 } from "./schema";
 import {
+  type RowPicks,
   type WriteStatement,
   type WriteTarget,
   WriteTargetOf,
@@ -46,6 +47,7 @@ import {
   CREATE_INSTANCE,
   DESTROY_INSTANCE,
   ID_COLUMN,
+  INSTANCE_COLUMN,
   OptionsOf,
   type QueryStage,
 } from "./utils";
@@ -218,6 +220,26 @@ async function RunWrite(
   }
 }
 
+interface PickedRow {
+  [INSTANCE_COLUMN]: string;
+  [ID_COLUMN]: string;
+  key: string;
+}
+
+async function FillPicks(picks: RowPicks): Promise<number> {
+  const { rows } = await QueryRead<PickedRow>(picks.sql, picks.params);
+  const instances = new Set<string>();
+  for (const row of rows) {
+    instances.add(row[INSTANCE_COLUMN]);
+    picks.ids.push(row[ID_COLUMN]);
+    picks.keys.push(row.key);
+  }
+  for (const instance of instances) {
+    picks.instances.push(instance);
+  }
+  return rows.length;
+}
+
 /** A write to a table the adapter manages, before its failure is reported. */
 async function RunManagedWrite(
   statement: WriteStatement,
@@ -226,6 +248,9 @@ async function RunManagedWrite(
 ): Promise<WriteAnswer> {
   if (stage.stage === ATOMIC_MUTATION) {
     return ExecuteAtomicWrite(statement.sql, context.params.all());
+  }
+  if (statement.picks && (await FillPicks(statement.picks)) === 0) {
+    return NO_ROWS;
   }
   const result = await Query(statement.sql, context.params.all());
   return statement.ids ?? result.rowCount ?? NO_ROWS;

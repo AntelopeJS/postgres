@@ -30,12 +30,13 @@ import {
   SplitExternalPayload,
 } from "./external-payload";
 import {
-  DeleteSelected,
   InsertedDocuments,
+  RowsOf,
   WRITE_ALIAS,
   type WriteCompiler,
   type WriteStatement,
   type WriteTarget,
+  WriteWhere,
 } from "./writes-shared";
 import { IsString } from "./guards";
 import { ClassifyMember, type DocumentView, type Member } from "./member";
@@ -66,13 +67,13 @@ function TableOf(external: ExternalRelation): string {
   return `${QualifiedName(external.schema, external.table)} AS ${ALIAS}`;
 }
 
-function WriteColumn(column: string, alias = WRITE_ALIAS): string {
-  return QualifiedColumn(alias, column);
+function WriteColumn(column: string): string {
+  return QualifiedColumn(WRITE_ALIAS, column);
 }
 
 /** `_id` as a read of the written row answers it: the key's text, a JSON array for a wide key. */
-function IdOfWrittenRow(key: ColumnDescriptor[], alias = WRITE_ALIAS): string {
-  const parts = key.map((part) => part.value(WriteColumn(part.column, alias)));
+function IdOfWrittenRow(key: ColumnDescriptor[]): string {
+  const parts = key.map((part) => part.value(WriteColumn(part.column)));
   return parts.length === 1
     ? parts[0]
     : `(jsonb_build_array(${parts.join(", ")}))::text`;
@@ -153,11 +154,7 @@ function Assertion(asserted: AssertedKey, context: DecodingContext): string {
  * The rows the read pipeline selected, by their key: the relation projects its native key — the
  * bare columns, so the client's key index serves the semi-join — or, past a wrap that hid them, `_id`.
  */
-function TargetedRows(
-  target: WriteTarget,
-  key: ColumnDescriptor[],
-  alias = WRITE_ALIAS,
-): string {
+function KeyOfSelected(target: WriteTarget, key: ColumnDescriptor[]): string {
   const relation = target.relation;
   const id = relation.source.field(ID_COLUMN);
   const projected = SetProjection(
@@ -166,13 +163,19 @@ function TargetedRows(
   );
   const selected = `(${Render(projected)}) AS ${SOURCE_ALIAS}`;
   if (id.native && key.length > 1) {
-    const row = `ROW(${key.map((part) => WriteColumn(part.column, alias)).join(", ")})`;
+    const row = `ROW(${key.map((part) => WriteColumn(part.column)).join(", ")})`;
     return `EXISTS (SELECT 1 FROM ${selected} WHERE ${SOURCE_ALIAS}.${OUTPUT} = ${row})`;
   }
-  const written = id.native
-    ? WriteColumn(key[0].column, alias)
-    : IdOfWrittenRow(key, alias);
+  const written = id.native ? WriteColumn(key[0].column) : IdOfWrittenRow(key);
   return `(${written} IN (SELECT ${SOURCE_ALIAS}.${OUTPUT} FROM ${selected}))`;
+}
+
+function ConditionsOf(target: WriteTarget, key: ColumnDescriptor[]): string[] {
+  const external = ExternalOf(target);
+  const table = QualifiedName(external.schema, external.table);
+  return RowsOf(table, target.relation, () => ({
+    conditions: [KeyOfSelected(target, key)],
+  })).conditions;
 }
 
 function DocumentOf(stage: QueryStage): DocumentView {
@@ -283,7 +286,7 @@ function ChangeStatement(
     return { sql: "" };
   }
   const where = [
-    TargetedRows(target, key),
+    ...ConditionsOf(target, key),
     ...[...payload.asserted.values()].map((asserted) =>
       Assertion(asserted, context),
     ),
@@ -291,7 +294,7 @@ function ChangeStatement(
     ...Changed(assignments.filter((assignment) => !assignment.toDefault)),
   ];
   return {
-    sql: `UPDATE ${TableOf(external)} SET ${assignments.map(GuardedAssignment).join(", ")} WHERE ${where.join(" AND ")}`,
+    sql: `UPDATE ${TableOf(external)} SET ${assignments.map(GuardedAssignment).join(", ")}${WriteWhere(where)}`,
     validation: Validation(ChecksOf(external, payload, mode), context),
   };
 }
@@ -311,12 +314,8 @@ function ChangeWrite(mode: ExternalWriteMode): WriteCompiler {
 
 const ExternalDelete: WriteCompiler = (target) => {
   const key = RequireKey(target);
-  const external = ExternalOf(target);
-  return DeleteSelected(
-    QualifiedName(external.schema, external.table),
-    target.relation,
-    (alias) => TargetedRows(target, key, alias),
-  );
+  const where = WriteWhere(ConditionsOf(target, key));
+  return { sql: `DELETE FROM ${TableOf(ExternalOf(target))}${where}` };
 };
 
 function ConflictOf(stage: QueryStage): string | undefined {

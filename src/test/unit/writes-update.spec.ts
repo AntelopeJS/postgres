@@ -6,14 +6,11 @@ import type { StagedObject } from "@antelopejs/interface-database/common";
 import {
   AssertedIdentity,
   CrossInstanceRoot,
-  FROM_TABLE,
-  IdentityPredicate,
   NOTES_TABLE,
   NotesRoot,
   Occurrences,
-  ROW_COLUMNS,
   Root,
-  SELECTED_ROW,
+  SELECTED_ROW_CONDITIONS,
   WrittenSql as Sql,
   UnchangedRows,
   Write,
@@ -49,7 +46,7 @@ const RESPELLED = 2;
 function Updates(assignments: string, asserted?: string): string {
   const narrowed = asserted ? ` AND ${asserted}` : "";
   return (
-    `${UPDATE} ${assignments} WHERE ${IdentityPredicate(SELECTED_ROW)}` +
+    `${UPDATE} ${assignments} WHERE ${SELECTED_ROW_CONDITIONS}` +
     `${narrowed} AND ${UnchangedRows(assignments)}`
   );
 }
@@ -78,7 +75,7 @@ describe("the update statement", () => {
   it("names a declared field by its column rather than by its field name", () => {
     const written = Write(NotesRoot().update({ summary: "s" }));
     expect(Sql(written)).to.contain(
-      `UPDATE ${NOTES_TABLE} AS "w0" SET "summ" = ($2::text) WHERE`,
+      `UPDATE ${NOTES_TABLE} AS "t0" SET "summ" = ($2::text) WHERE`,
     );
     expect(Sql(written)).to.not.contain("summary");
   });
@@ -189,7 +186,7 @@ describe("the update statement's asserted identity", () => {
     );
     expect(Sql(written)).to.equal(
       Updates(
-        '"age" = ("w0"."age" + ($4::double precision))',
+        '"age" = ("t0"."age" + ($4::double precision))',
         AssertedIdentity("$3"),
       ),
     );
@@ -199,13 +196,13 @@ describe("the update statement's asserted identity", () => {
 describe("the count an update answers", () => {
   it("leaves a row the assignment would not change out of the rows it writes", () => {
     expect(Sql(Update({ age: AGE }))).to.contain(
-      ' AND (("w0"."age") IS DISTINCT FROM (($3::double precision)))',
+      ' AND (("t0"."age") IS DISTINCT FROM (($3::double precision)))',
     );
   });
 
   it("tests every column it assigns at once, the overflow document included", () => {
     expect(Sql(Update({ age: AGE, nickname: NICKNAME }))).to.contain(
-      ` AND (("w0"."age", "w0"."_extra") IS DISTINCT FROM` +
+      ` AND (("t0"."age", "t0"."_extra") IS DISTINCT FROM` +
         ` (($3::double precision), (${EXISTING_EXTRA} ||` +
         " jsonb_build_object('nickname', to_jsonb(($4::text))))))",
     );
@@ -220,14 +217,14 @@ describe("the count an update answers", () => {
   it("names the column rather than the field it was declared under", () => {
     const written = Write(NotesRoot().update({ summary: "s" }));
     expect(Sql(written)).to.contain(
-      ' AND (("w0"."summ") IS DISTINCT FROM (($2::text)))',
+      ' AND (("t0"."summ") IS DISTINCT FROM (($2::text)))',
     );
     expect(Sql(written)).to.not.contain("summary");
   });
 
   it("counts a cleared column as changed only where it held something", () => {
     expect(Sql(Update({ name: undefined }))).to.contain(
-      ' AND (("w0"."name") IS DISTINCT FROM (NULL))',
+      ' AND (("t0"."name") IS DISTINCT FROM (NULL))',
     );
   });
 
@@ -285,9 +282,7 @@ describe("update under CROSS_INSTANCE", () => {
     const written = Write(CrossInstanceRoot().update({ age: AGE }));
     const assignment = '"age" = ($1::double precision)';
     expect(Sql(written)).to.equal(
-      `${UPDATE} ${assignment} WHERE ` +
-        `${IdentityPredicate(`SELECT ${ROW_COLUMNS} ${FROM_TABLE}`)}` +
-        ` AND ${UnchangedRows(assignment)}`,
+      `${UPDATE} ${assignment} WHERE ${UnchangedRows(assignment)}`,
     );
     expect(Sql(written)).to.not.contain(INSTANCE_PREDICATE);
   });
