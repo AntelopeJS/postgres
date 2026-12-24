@@ -15,8 +15,7 @@ export function TextArray(names: readonly string[]): string {
   return `array[${literals.join(", ")}]::${PhysicalType(TEXT)}[]`;
 }
 
-/** The arguments PostgreSQL takes in one function call. */
-const MAX_ARGUMENTS = 100;
+const POSTGRES_MAX_FUNCTION_ARGUMENTS = 100;
 
 type JsonBuilder = "jsonb_build_object" | "jsonb_build_array";
 
@@ -25,10 +24,13 @@ export function BuildJson(
   builder: JsonBuilder,
   args: readonly string[],
 ): string {
-  const count = Math.max(1, Math.ceil(args.length / MAX_ARGUMENTS));
+  const count = Math.max(
+    1,
+    Math.ceil(args.length / POSTGRES_MAX_FUNCTION_ARGUMENTS),
+  );
   const calls = Array.from({ length: count }, (_, call) => {
-    const start = call * MAX_ARGUMENTS;
-    return `${builder}(${args.slice(start, start + MAX_ARGUMENTS).join(", ")})`;
+    const start = call * POSTGRES_MAX_FUNCTION_ARGUMENTS;
+    return `${builder}(${args.slice(start, start + POSTGRES_MAX_FUNCTION_ARGUMENTS).join(", ")})`;
   });
   return calls.length === 1 ? calls[0] : `(${calls.join(" || ")})`;
 }

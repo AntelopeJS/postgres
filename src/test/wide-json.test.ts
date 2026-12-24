@@ -3,8 +3,8 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 const SCHEMA_ID = "wide_json";
 const INSTANCE = "one";
-/** One more than the pairs that fit in the hundred arguments PostgreSQL lets one call take. */
-const PAST_ONE_CALL = 51;
+const POSTGRES_MAX_FUNCTION_ARGUMENTS = 100;
+const PAST_ONE_CALL = POSTGRES_MAX_FUNCTION_ARGUMENTS / 2 + 1;
 
 type Wide = Record<string, number>;
 
