@@ -200,13 +200,13 @@ describe("the rows a delete removes", () => {
   });
 });
 
-function CancelDeleteOnServer() {
+function CancelWriteOnServer() {
   return Query(
-    "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'DELETE FROM %'",
+    "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE state = 'active' AND (query LIKE 'DELETE FROM %' OR query LIKE 'UPDATE %')",
   );
 }
 
-describe("a delete in an instance added since the last ANALYZE", () => {
+describe("a write in an instance added since the last ANALYZE", () => {
   const ROWS = 100_000;
   const LIMIT_MS = 10_000;
 
@@ -216,8 +216,29 @@ describe("a delete in an instance added since the last ANALYZE", () => {
       Old(rows).orderBy("rank").slice(0, ROWS),
   };
 
-  for (const [name, select] of Object.entries(SELECTIONS)) {
-    it(`removes ${ROWS} rows by ${name} in under ${LIMIT_MS} ms`, async function () {
+  const WRITES = {
+    delete: (rows: Selection<Session>) => rows.delete(),
+    update: (rows: Selection<Session>) => rows.update({ status: "done" }),
+  };
+
+  const STATISTICS = {
+    "five instances": "'other' || (n % 5)",
+    "an instance per row": "'other' || n",
+  };
+
+  const CASES = Object.entries(WRITES).flatMap(([verb, write]) =>
+    Object.entries(SELECTIONS).flatMap(([name, select]) =>
+      Object.entries(STATISTICS).map(([known, instances]) => ({
+        title: `${verb}s ${ROWS} rows by ${name}, beside ${known}`,
+        run: () => write(select(Sessions())).run(),
+        instances,
+        left: verb === "delete" ? ROWS / 2 : ROWS + ROWS / 2,
+      })),
+    ),
+  );
+
+  for (const { title, run, instances, left } of CASES) {
+    it(`${title}, in under ${LIMIT_MS} ms`, async function () {
       this.timeout(60_000);
       const sessions = TableReference(SCHEMA_ID, "sessions");
       const Seed = (instance: string, status: string, rows: number) =>
@@ -227,17 +248,17 @@ describe("a delete in an instance added since the last ANALYZE", () => {
       await WaitForIndexes(SCHEMA_ID);
       await Sessions(CROSS_INSTANCE).delete().run();
       await Query(`ALTER TABLE ${sessions} SET (autovacuum_enabled = false)`);
-      await Seed("'other' || (n % 5)", "new", ROWS / 2);
+      await Seed(instances, "new", ROWS / 2);
       await Query(`ANALYZE ${sessions}`);
       await Seed("'one'", "old", ROWS);
 
-      const limit = setTimeout(CancelDeleteOnServer, LIMIT_MS);
+      const limit = setTimeout(CancelWriteOnServer, LIMIT_MS);
       try {
-        expect(await select(Sessions()).delete().run()).to.equal(ROWS);
+        expect(await run()).to.equal(ROWS);
       } finally {
         clearTimeout(limit);
       }
-      expect(await Sessions(CROSS_INSTANCE).count().run()).to.equal(ROWS / 2);
+      expect(await Sessions(CROSS_INSTANCE).count().run()).to.equal(left);
     });
   }
 });
