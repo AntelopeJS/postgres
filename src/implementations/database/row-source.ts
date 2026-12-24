@@ -2,6 +2,7 @@ import assert from "node:assert";
 import { Cast, WithDefault } from "./coerce";
 import { Defaulted, StoredAs } from "./readings";
 import { DocumentKeys, type TableModel } from "./fields";
+import { BuildJson } from "./jsonb";
 import {
   DEFAULT_INSTANCE_ID,
   EXTRA_COLUMN,
@@ -94,7 +95,7 @@ export function BuildDocument(
     }
     scalars.push(QuoteLiteral(member.name), member.sql);
   }
-  const stripped = `jsonb_strip_nulls(jsonb_build_object(${scalars.join(", ")}))`;
+  const stripped = `jsonb_strip_nulls(${BuildJson("jsonb_build_object", scalars)})`;
   const parts = [stripped, ...containers];
   if (overflow) {
     parts.push(overflow);
