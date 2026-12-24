@@ -111,6 +111,11 @@ describe("what an external relation refuses", () => {
     expect(await sales.listInstances().run()).to.deep.equal([]);
   });
 
+  it("has no index build to wait for", async () => {
+    expect(await sales.waitForIndexes().run()).to.equal(undefined);
+    expect(await sales.instance().waitForIndexes().run()).to.equal(undefined);
+  });
+
   for (const { description, read } of [
     {
       description: "get",

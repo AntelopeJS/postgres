@@ -19,7 +19,7 @@ import {
 import { IsString } from "./guards";
 
 export const SCHEMA_STAGE = "schema";
-const INSTANCE_STAGE = "instance";
+export const INSTANCE_STAGE = "instance";
 const TABLE_STAGE = "table";
 
 const ROOT_STAGES: readonly string[] = [
