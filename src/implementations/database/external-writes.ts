@@ -8,7 +8,7 @@ import type { ExternalRelation } from "./fields";
 import { FIRST_OPERAND } from "./stage";
 import { KeylessRefusal } from "./external-refusals";
 import { SetProjection } from "./relation";
-import { Render, RenderOverWrittenRow } from "./render";
+import { Render } from "./render";
 import { ID_COLUMN, OptionsOf, type QueryStage } from "./utils";
 import { QualifiedColumn, QuoteIdentifier } from "./sql";
 import {
@@ -180,19 +180,11 @@ function KeyOfSelected(target: WriteTarget, key: ColumnDescriptor[]): string {
   return `(${IdOfWrittenRow(key)} IN (SELECT ${value} FROM ${selected}))`;
 }
 
-/**
- * The conditions of a selection that filters after its bounds, on the row being written, which
- * PostgreSQL checks again when the write waited for a transaction that changed the row.
- */
-function StillSelected({ relation }: WriteTarget): string[] {
-  return relation.within ? [`EXISTS (${RenderOverWrittenRow(relation)})`] : [];
-}
-
 function ConditionsOf(target: WriteTarget, key: ColumnDescriptor[]): string[] {
   const external = ExternalOf(target);
   const table = QualifiedName(external.schema, external.table);
   return RowsOf(table, target.relation, () => ({
-    conditions: [KeyOfSelected(target, key), ...StillSelected(target)],
+    conditions: [KeyOfSelected(target, key)],
   })).conditions;
 }
 

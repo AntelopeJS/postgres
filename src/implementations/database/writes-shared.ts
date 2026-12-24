@@ -9,7 +9,7 @@ import { type Compiled, QualifiedColumn, QuoteIdentifier } from "./sql";
 import { type Relation, RequireOrigin, type TableOrigin } from "./relation";
 import { AliasedColumns, ColumnRowSource, type RowSource } from "./row-source";
 import { FIRST_OPERAND } from "./stage";
-import { HasFlag, WHERE_BLOCKERS } from "./render";
+import { HasFlag, RenderOverWrittenRow, WHERE_BLOCKERS } from "./render";
 import { ClassifyMember, type DocumentView } from "./member";
 
 /**
@@ -127,12 +127,26 @@ export interface TargetedRows {
   picks?: RowPicks;
 }
 
+function EveryCondition({ within, where }: Relation): string[] {
+  return within ? [...EveryCondition(within), ...where] : where;
+}
+
+function StillSelected(relation: Relation): string[] {
+  if (relation.within && !relation.namesWrittenRow) {
+    return [`EXISTS (${RenderOverWrittenRow(relation)})`];
+  }
+  const conditions = EveryCondition(relation);
+  return conditions.length === 0
+    ? []
+    : [`(CASE WHEN ${conditions.join(" AND ")} THEN TRUE END)`];
+}
+
 /**
- * The relation's own conditions, on the row being written. When the write waited for a transaction
- * that changed the row, PostgreSQL checks them again on the new version and leaves a row that left
- * the selection. It does not select the keys again. Conditions alone also need no join of the table
- * with itself, which the planner runs as one scan of the instance per row when its statistics are
- * older than the instance's rows.
+ * The relation's conditions, before and after its bounds, on the row being written. When the write
+ * waited for a transaction that changed the row, PostgreSQL checks them again on the new version and
+ * leaves a row that left the selection. It does not select the keys again. Conditions alone also
+ * need no join of the table with itself, which the planner runs as one scan of the instance per row
+ * when its statistics are older than the instance's rows.
  *
  * Row bounds need the key as well. The conditions then sit in a `CASE`, which no index serves,
  * because an index on them brings that scan per row back.
@@ -142,19 +156,11 @@ export function RowsOf(
   relation: Relation,
   byKey: () => TargetedRows,
 ): TargetedRows {
-  const { where } = relation;
-  if (relation.from !== table) {
-    return byKey();
-  }
-  if (!HasFlag(relation, WHERE_BLOCKERS)) {
-    return { conditions: where };
+  if (relation.from === table && !HasFlag(relation, WHERE_BLOCKERS)) {
+    return { conditions: relation.where };
   }
   const { conditions, picks } = byKey();
-  if (where.length === 0) {
-    return { conditions, picks };
-  }
-  const rechecked = `(CASE WHEN ${where.join(" AND ")} THEN TRUE END)`;
-  return { conditions: [...conditions, rechecked], picks };
+  return { conditions: [...conditions, ...StillSelected(relation)], picks };
 }
 
 /** The `WHERE` clause of a write, or nothing where it writes every row. */

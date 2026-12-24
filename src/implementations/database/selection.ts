@@ -17,6 +17,7 @@ import {
   type QueryStage,
 } from "./utils";
 import { IsString } from "./guards";
+import { EndsInWrite } from "./writes";
 
 export const SCHEMA_STAGE = "schema";
 export const INSTANCE_STAGE = "instance";
@@ -189,6 +190,7 @@ export function BuildRoot(
   );
   const scope = RootInstanceScope(instance, context);
   relation.crossInstance = scope === CROSS_INSTANCE;
+  relation.namesWrittenRow = EndsInWrite(rest);
   if (scope !== CROSS_INSTANCE) {
     relation.where.push(InstancePredicate(alias, scope));
   }

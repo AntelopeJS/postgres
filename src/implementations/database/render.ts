@@ -208,7 +208,7 @@ function Fenced(relation: Relation, selected: Compiled[]): Relation {
 
 /**
  * Renders the relation into a subselect and starts a fresh one over it, addressing its output at a
- * new alias.
+ * new alias, or at its own where that {@link Relation.namesWrittenRow names the written row}.
  *
  * {@link Prepare} is the only door to a *conditional* wrap — the one a stage takes because a flag
  * blocks it. `Nested` is the door for a relation that is *becoming a FROM item of another
@@ -228,14 +228,16 @@ function Fenced(relation: Relation, selected: Compiled[]): Relation {
  */
 export function Nested(relation: Relation, context: DecodingContext): Relation {
   const from = `(${Render(relation)})`;
-  const alias = context.nextAlias();
   const projection = relation.projection;
+  const namesWrittenRow = relation.namesWrittenRow && !projection;
+  const alias = namesWrittenRow ? relation.alias : context.nextAlias();
   const wrapped = projection
     ? ValueRelation(from, alias, projection.type)
     : TableRelation(from, alias, RequireOrigin(relation), "output");
   wrapped.single = relation.single;
   wrapped.atMost = relation.atMost;
   wrapped.absent = relation.absent;
+  wrapped.namesWrittenRow = namesWrittenRow;
   wrapped.within = relation;
   return wrapped;
 }
