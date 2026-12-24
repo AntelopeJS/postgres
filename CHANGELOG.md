@@ -1,5 +1,16 @@
 # Changelog
 
+### Upgrade notes
+
+- `update(fn)` keeps the fields that a computed document does not name ([#172](https://github.com/AntelopeJS/postgres/pull/172)). Up to 0.4.12, when the function returned a document that the database computes, the update set every declared field that the document did not name to `NULL`, and removed every such undeclared field. A document that the row did not hold emptied the whole row.
+- **Look for rows that an earlier version damaged.** This release does not repair them. Search your code for `update` calls whose function returns anything other than an object literal, such as `update((row) => row.key("patch"))`, `update((row) => row.key("patch").default({ … }))` or `update((row) => ValueProxy.constant({ … }).merge({ … }))`. In the tables that they write, look for rows whose other fields are `NULL` or missing.
+- These writes were not affected: `update` with a document, `update((row) => ({ … }))`, `update((row) => row.merge({ … }))`, `insert` with or without `conflict`, `replace`, `atomicMutation`, and every write in external mode.
+- A computed document now writes a field set to `undefined` as `null`, as `@antelopejs/mongodb` does. Before, `update((row) => row.merge({ note: undefined }))` kept the stored `note`.
+- The new `update(fn)` needs no change in code, module config or stored data.
+- A sum of decimals in a `group` that follows a `map` can differ from the one of 0.4.12 in its last digits, by at most 8 parts in 10^15, because PostgreSQL now adds the rows in parallel ([#174](https://github.com/AntelopeJS/postgres/pull/174)). The same holds for a sum with integers past 2^53.
+- A schema definition that alters a table now waits for the index builds that run on that table, and the queries of that definition wait with it ([#175](https://github.com/AntelopeJS/postgres/pull/175)). A process on an earlier version does not take this lock, so the deadlock can still happen during a rolling deploy, while such a process builds an index.
+- Processes that start together now all start ([#176](https://github.com/AntelopeJS/postgres/pull/176)). They take turns on a lock that earlier versions do not take, so a process that starts beside one of an earlier version can still fail.
+
 ## v0.4.12
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.11...v0.4.12)
@@ -27,11 +38,6 @@
 
 ### Upgrade notes
 
-- `update(fn)` keeps the fields that a computed document does not name ([#172](https://github.com/AntelopeJS/postgres/pull/172)). Up to 0.4.11, when the function returned a document that the database computes, the update set every declared field that the document did not name to `NULL`, and removed every such undeclared field. A document that the row did not hold emptied the whole row.
-- **Look for rows that an earlier version damaged.** This release does not repair them. Search your code for `update` calls whose function returns anything other than an object literal, such as `update((row) => row.key("patch"))`, `update((row) => row.key("patch").default({ … }))` or `update((row) => ValueProxy.constant({ … }).merge({ … }))`. In the tables that they write, look for rows whose other fields are `NULL` or missing.
-- These writes were not affected: `update` with a document, `update((row) => ({ … }))`, `update((row) => row.merge({ … }))`, `insert` with or without `conflict`, `replace`, `atomicMutation`, and every write in external mode.
-- A computed document now writes a field set to `undefined` as `null`, as `@antelopejs/mongodb` does. Before, `update((row) => row.merge({ note: undefined }))` kept the stored `note`.
-- The upgrade needs no change in code, module config or stored data.
 - `lookup` on an array local key now finds its rows through the index over the other key when that key is a text column, `_id` included. The rows it matches are the same. The order of the elements in the looked-up array was never guaranteed, and it can change with this release. A caller that needs an order must sort the array itself.
 - A change feed no longer loses events when transactions that write the same instance overlap. It could deliver the events of one transaction, then skip those of another that had written earlier and committed later. The same happened to a transaction that was open when the feed opened. A feed now delivers every committed event once. Two things change for a consumer. When a transaction writes first but commits last, its events can arrive after those of the transaction that committed before it, while the events of one row keep their order. An open write transaction no longer delays the events of the others. See [Change feeds](./docs/change-feeds.md#ordering).
 
