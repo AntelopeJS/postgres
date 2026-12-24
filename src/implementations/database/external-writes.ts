@@ -7,10 +7,10 @@ import { QualifiedName } from "./identifier";
 import type { ExternalRelation } from "./fields";
 import { FIRST_OPERAND } from "./stage";
 import { KeylessRefusal } from "./external-refusals";
-import { SetProjection } from "./relation";
+import { type Relation, SetProjection } from "./relation";
 import { Render } from "./render";
 import { ID_COLUMN, OptionsOf, type QueryStage } from "./utils";
-import { QualifiedColumn, QuoteIdentifier } from "./sql";
+import { type Compiled, QualifiedColumn, QuoteIdentifier } from "./sql";
 import {
   type ColumnDescriptor,
   CheckFor,
@@ -150,6 +150,32 @@ function Assertion(asserted: AssertedKey, context: DecodingContext): string {
   return `(${WriteColumn(asserted.descriptor.column)} = ${value})`;
 }
 
+function NullsEqual(column: string): string {
+  return `ARRAY[${column}]`;
+}
+
+function CompositeKeyOfSelected(
+  relation: Relation,
+  id: Compiled,
+  key: ColumnDescriptor[],
+): string {
+  const parts =
+    id.native?.order ??
+    key.map((_, position) => `(${id.sql})::jsonb ->> ${position}`);
+  const typed = parts.map((part, index) => `(${part})::${key[index].native}`);
+  const selected = Render(
+    SetProjection(relation, { ...id, sql: `ROW(${typed.join(", ")})` }),
+  );
+  const names = key.map((part) => QuoteIdentifier(part.column));
+  const columns = key.map((part, index) => `${names[index]} ${part.native}`);
+  const written = key.map((part) => NullsEqual(WriteColumn(part.column)));
+  const read = names.map((name) => NullsEqual(`${SOURCE_ALIAS}.${name}`));
+  return (
+    `((${written.join(", ")}) IN (SELECT ${read.join(", ")}` +
+    ` FROM unnest(ARRAY(${selected})) AS ${SOURCE_ALIAS}(${columns.join(", ")})))`
+  );
+}
+
 /**
  * The rows the read pipeline selected, by their key: the relation projects its native key, the bare
  * columns, or, past a wrap that hid them, `_id`.
@@ -161,23 +187,19 @@ function Assertion(asserted: AssertedKey, context: DecodingContext): string {
 function KeyOfSelected(target: WriteTarget, key: ColumnDescriptor[]): string {
   const relation = target.relation;
   const id = relation.source.field(ID_COLUMN);
+  if (key.length > 1) {
+    return CompositeKeyOfSelected(relation, id, key);
+  }
   const projected = SetProjection(
     relation,
     id.native ? { ...id, sql: id.native.sql } : id,
   );
   const selected = `(${Render(projected)}) AS ${SOURCE_ALIAS}`;
   const value = `${SOURCE_ALIAS}.${OUTPUT}`;
-  if (key.length === 1) {
-    const convert = ConversionFor(key[0]);
-    assert(convert, `Key column "${key[0].column}" has no conversion`);
-    const native = id.native ? value : convert(value, "=");
-    return `(${WriteColumn(key[0].column)} = ANY (ARRAY(SELECT ${native} FROM ${selected})))`;
-  }
-  if (id.native) {
-    const row = `ROW(${key.map((part) => WriteColumn(part.column)).join(", ")})`;
-    return `EXISTS (SELECT 1 FROM ${selected} WHERE ${value} = ${row})`;
-  }
-  return `(${IdOfWrittenRow(key)} IN (SELECT ${value} FROM ${selected}))`;
+  const convert = ConversionFor(key[0]);
+  assert(convert, `Key column "${key[0].column}" has no conversion`);
+  const native = id.native ? value : convert(value, "=");
+  return `(${WriteColumn(key[0].column)} = ANY (ARRAY(SELECT ${native} FROM ${selected})))`;
 }
 
 function ConditionsOf(target: WriteTarget, key: ColumnDescriptor[]): string[] {
@@ -185,6 +207,7 @@ function ConditionsOf(target: WriteTarget, key: ColumnDescriptor[]): string[] {
   const table = QualifiedName(external.schema, external.table);
   return RowsOf(table, target.relation, () => ({
     conditions: [KeyOfSelected(target, key)],
+    inOrder: key.length > 1,
   })).conditions;
 }
 

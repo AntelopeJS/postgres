@@ -124,7 +124,16 @@ export function WriteTable(origin: TableOrigin): string {
 /** The conditions on the row a write changes, and the read that has to run first where one does. */
 export interface TargetedRows {
   conditions: string[];
+  /** Checks a condition only on a row that meets those before it. No index then serves any of them. */
+  inOrder?: boolean;
   picks?: RowPicks;
+}
+
+function InOrder(conditions: string[]): string {
+  return conditions.reduceRight(
+    (rest, condition) => `(CASE WHEN ${condition} THEN ${rest} END)`,
+    "TRUE",
+  );
 }
 
 function EveryCondition({ within, where }: Relation): string[] {
@@ -159,8 +168,9 @@ export function RowsOf(
   if (relation.from === table && !HasFlag(relation, WHERE_BLOCKERS)) {
     return { conditions: relation.where };
   }
-  const { conditions, picks } = byKey();
-  return { conditions: [...conditions, ...StillSelected(relation)], picks };
+  const { conditions: keyed, inOrder, picks } = byKey();
+  const conditions = [...keyed, ...StillSelected(relation)];
+  return { conditions: inOrder ? [InOrder(conditions)] : conditions, picks };
 }
 
 /** The `WHERE` clause of a write, or nothing where it writes every row. */
