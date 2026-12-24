@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { ValueProxy } from "@antelopejs/interface-database";
 import {
   Schema,
   type SchemaDefinition,
@@ -95,7 +96,7 @@ async function SeedPeople(): Promise<void> {
   await Query(`ANALYZE ${QualifiedName(SchemaName(SCHEMA_ID), "people")}`);
 }
 
-describe("an aggregate over a mapped column", () => {
+describe("a query over an indexed column", () => {
   before(async function () {
     this.timeout(SEED_TIMEOUT_MS);
     await SeedPeople();
@@ -103,6 +104,16 @@ describe("an aggregate over a mapped column", () => {
 
   after(async () => {
     await schema.destroyInstance(INSTANCE).run();
+  });
+
+  it("finds the rows whose column is in a constant list through the index", async () => {
+    const nodes = await PlanNodes(
+      People().filter((doc) =>
+        ValueProxy.constant(["name-001", "name-002"]).includes(doc.key("name")),
+      ),
+    );
+    expect(nodes.join()).to.match(/Index/);
+    expect(nodes).to.not.include("Seq Scan");
   });
 
   it("groups a mapped record on its columns, not on a document built for each row", async () => {

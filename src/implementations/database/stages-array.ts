@@ -1,10 +1,18 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { Cast } from "./coerce";
-import type { Compiled } from "./sql";
-import { DecodeFunction, RecordedLambda } from "./value";
+import type { Compiled, ScalarParam } from "./sql";
+import { ClassifyMember, type ListMember, type Member } from "./member";
+import { DecodeFunction, DecodeValue, RecordedLambda } from "./value";
 import type { DecodingContext } from "./context";
-import { ArrayOf, BOOL, FLOAT, OPAQUE, type SqlType } from "./types";
+import {
+  ArrayOf,
+  BOOL,
+  FLOAT,
+  OPAQUE,
+  PhysicalType,
+  type SqlType,
+} from "./types";
 import {
   ARRAY_TYPEOF,
   Collected,
@@ -25,6 +33,7 @@ import {
   Predicate,
 } from "./readings";
 import {
+  AsValue,
   BuildStages,
   FIRST_OPERAND,
   Lift,
@@ -33,6 +42,7 @@ import {
   SECOND_OPERAND,
   type StageHandler,
   type StageMap,
+  UnboundListOf,
 } from "./stage";
 
 const ELEMENTS_FUNCTION = "jsonb_array_elements";
@@ -110,14 +120,68 @@ const IndexStage = Lift((value, args, stage) => {
   };
 });
 
-const IncludesStage = Lift((value, args, stage) => {
-  const json = AsJson(value);
-  const other = AsJson(
-    RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND),
+/**
+ * A number past `Number.MAX_SAFE_INTEGER` is refused, because `=` and `@>` can disagree on it: `@>`
+ * compares its digits, which PostgreSQL and JavaScript can spell differently.
+ */
+const SCALARS: Partial<
+  Record<SqlType["kind"], (member: Member) => ScalarParam | undefined>
+> = {
+  text: (member) => (member.kind === "text" ? member.value : undefined),
+  float: (member) =>
+    member.kind === "number" &&
+    Math.abs(member.value) <= Number.MAX_SAFE_INTEGER
+      ? member.value
+      : undefined,
+  bool: (member) => (member.kind === "boolean" ? member.value : undefined),
+  timestamp: (member) => (member.kind === "date" ? member.value : undefined),
+};
+
+function ScalarsOf(list: ListMember, type: SqlType): ScalarParam[] | undefined {
+  const read = SCALARS[type.kind];
+  if (!read) {
+    return undefined;
+  }
+  const scalars = list.items().map(read);
+  return scalars.every((scalar) => scalar !== undefined) ? scalars : undefined;
+}
+
+/** Text compares by its characters, as jsonb compares it, whatever the collation of its column. */
+const COLLATION: Partial<Record<SqlType["kind"], string>> = {
+  text: ` COLLATE "default"`,
+};
+
+/**
+ * `= ANY` is NULL for a NULL value, where containment answers false. The second condition restores
+ * that answer without hiding the first from the planner, as a `COALESCE` would.
+ */
+function AnyOf(
+  value: Compiled,
+  scalars: ScalarParam[],
+  context: DecodingContext,
+): string {
+  const collation = COLLATION[value.type.kind] ?? "";
+  const list = `${context.params.add(scalars)}::${PhysicalType(value.type)}[]${collation}`;
+  return `(${value.sql} = ANY (${list}) AND ${value.sql} IS NOT NULL)`;
+}
+
+function Contains(list: Compiled, value: Compiled): string {
+  return `(${AsJson(list).sql} ${CONTAINS} ${BUILD_ARRAY}(${AsJson(value).sql}))`;
+}
+
+const IncludesStage: StageHandler = (state, stage, context) => {
+  const value = RequireOperand(
+    DecodeValue(ClassifyMember(stage.args[FIRST_OPERAND]), context),
+    stage,
+    FIRST_OPERAND,
   );
-  const test = `(${json.sql} ${CONTAINS} ${BUILD_ARRAY}(${other.sql}))`;
-  return { sql: test, type: BOOL };
-});
+  const list = UnboundListOf(state);
+  const scalars = list && ScalarsOf(list, value.type);
+  const sql = scalars
+    ? AnyOf(value, scalars, context)
+    : Contains(AsValue(state), value);
+  return { current: { sql, type: BOOL } };
+};
 
 /**
  * One slice bound as an ordinal, counted back from the array's own length when it is negative.
@@ -284,6 +348,8 @@ function ReducerStage(reducer: Reducer): StageHandler {
  *   strict, so a NULL operand stays NULL, and it answers `false` rather than raising for a
  *   number, a string or an object on either side. It is recursive for a container element, so
  *   `[[1,2]].includes([1])` is true where the contract says false.
+ *   A constant list whose values all have the type of the value looked for is `= ANY` over an array
+ *   of that type instead, which PostgreSQL hashes and an index on the value serves.
  * - `arr_slice` translates 0-based end-exclusive bounds onto 1-based ordinality, which is why the
  *   lower bound is a strict `>` and the upper an inclusive `<=`. Either bound counts from the end
  *   when it is negative — see {@link FromEnd} — which is what `slice(-3)` means in ReQL, in

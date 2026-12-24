@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { IsQueryStage } from "@antelopejs/interface-database/common";
 import type { Compiled } from "./sql";
 import { AsJson, Predicate } from "./readings";
-import { DecodeValue, NULL_JSON } from "./value";
+import { DecodeArray, DecodeValue, NULL_JSON } from "./value";
 import { BOOL, IsJsonBacked, IsOpaque, OPAQUE } from "./types";
 import { type CompiledPair, UnifyOperands, WithDefault } from "./coerce";
 import {
@@ -44,13 +44,16 @@ const ArgStage: StageHandler = (_state, stage, context) => {
   return { current: binding };
 };
 
-const ConstantStage: StageHandler = (_state, stage, context) => ({
-  current: RequireOperand(
-    DecodeValue(ClassifyMember(stage.args[FIRST_OPERAND]), context),
-    stage,
-    FIRST_OPERAND,
-  ),
-});
+const ConstantStage: StageHandler = (_state, stage, context) => {
+  const value = ClassifyMember(stage.args[FIRST_OPERAND]);
+  if (value.kind === "list") {
+    return {
+      current: { list: value, bindAsJson: () => DecodeArray(value, context) },
+    };
+  }
+  const constant = DecodeValue(value, context);
+  return { current: RequireOperand(constant, stage, FIRST_OPERAND) };
+};
 
 /**
  * The fallback a value takes when it is null, at whatever type the two of them meet.

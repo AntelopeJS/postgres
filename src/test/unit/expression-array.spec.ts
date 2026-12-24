@@ -156,6 +156,23 @@ describe("arr_includes", () => {
       Compile((doc) => doc.key("nope").includes([[1]])).sql,
     ).to.not.contain("CASE");
   });
+
+  it("keeps the containment for a constant list it cannot bind in the type of the value", () => {
+    const past = Number.MAX_SAFE_INTEGER + 1;
+    const lists: Builder[] = [
+      (doc) => ValueProxy.constant(["a", null]).includes(doc.key("name")),
+      (doc) => ValueProxy.constant([1, past]).includes(doc.key("age")),
+      (doc) =>
+        ValueProxy.constant([1]).includes(
+          doc.key("nope").index(0).index(0).index(0),
+        ),
+    ];
+    for (const build of lists) {
+      expect(Compile(build).sql).to.match(
+        /^\(\(\$\d+::jsonb\) @> jsonb_build_array\(.*\)\)$/,
+      );
+    }
+  });
 });
 
 /**

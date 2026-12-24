@@ -123,7 +123,10 @@ function ConstantType(value: ConstantJson): SqlType {
  * the ones they did not count, like every route of an application. Sending the array itself keeps
  * the same value, the same type, and one parameter whatever its length.
  */
-function DecodeArray(list: ListMember, context: DecodingContext): Compiled {
+export function DecodeArray(
+  list: ListMember,
+  context: DecodingContext,
+): Compiled {
   const constant = list.constant();
   if (constant) {
     const type = ArrayOf(UnifyAll(constant.map(ConstantType)));
