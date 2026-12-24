@@ -159,7 +159,7 @@ async function BackendPid(client: PoolClient): Promise<number> {
 /**
  * Runs the index phase on a client of its own, answering false when it has to be tried again
  * because another process holds the lock; a failure destroys the client, which releases the
- * session lock with it. A build shutdown stopped settles quietly, and is repaired by the next one.
+ * session lock with it.
  */
 async function RunIndexPhase(
   build: IndexBuild,
@@ -173,10 +173,7 @@ async function RunIndexPhase(
     isDone = await BuildIndexesLocked(client, build, schemaName, plans);
   } catch (err) {
     client.release(AsError(err));
-    if (build.isStopping) {
-      return true;
-    }
-    throw err;
+    throw build.isStopping ? INDEX_BUILD_STOPPED : err;
   } finally {
     build.pid = 0;
   }
@@ -196,10 +193,10 @@ async function RunQueuedIndexPhase(
   const build = { pid: 0, isStopping: false, keepsUndeclared: false };
   indexBuilds.add(build);
   try {
-    await previous;
+    await Promise.allSettled([previous]);
     await RetryWhileLocked(async () => {
       if (build.isStopping) {
-        return true;
+        throw INDEX_BUILD_STOPPED;
       }
       const isDone = await RunIndexPhase(build, schemaName, plans);
       build.keepsUndeclared = true;
@@ -214,8 +211,9 @@ async function RunQueuedIndexPhase(
  * Converges a schema's secondary indexes, once `ConvergeTables` has converged its tables.
  *
  * Meant to run in the background: queries never wait for it, and their results never depend on
- * whether an index exists yet. The answer never rejects — a failure is logged, and whatever it left
- * behind is repaired by the next registration.
+ * whether an index exists yet. The answer rejects when a build fails, which is also logged, or when
+ * a disconnect stops it. A caller may ignore it: whatever the phase left behind is repaired by the
+ * next registration.
  *
  * Every index is built with `CREATE INDEX CONCURRENTLY`, so writes keep flowing while it builds,
  * and an index a failed build left `INVALID` is dropped and built again. The phase is serialized
@@ -238,14 +236,18 @@ export function BuildIndexes(
   const schemaName = SchemaName(schemaId);
   const phase = RunQueuedIndexPhase(schemaName, plans, previous).catch(
     (err: unknown) => {
-      Logger.Error(
-        `Building the indexes of schema '${schemaName}' failed; the next registration retries it`,
-        err,
-      );
+      if (err !== INDEX_BUILD_STOPPED) {
+        Logger.Error(
+          `Building the indexes of schema '${schemaName}' failed; the next registration retries it`,
+          err,
+        );
+      }
+      throw err;
     },
   );
+  const forget = () => indexPhases.delete(phase);
   indexPhases.add(phase);
-  void phase.finally(() => indexPhases.delete(phase));
+  phase.then(forget, forget);
   return phase;
 }
 

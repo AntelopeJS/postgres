@@ -83,7 +83,7 @@ Each of these fails with a message that names what was refused:
 - Writes to a relation without a key, and `atomicMutation`.
 - `update` with an expression mapper, such as `update(row => …)`.
 - `changes()`.
-- A named instance, `createInstance` and `destroyInstance`. `listInstances` answers an empty list. External tables have no instances, so the default instance and `CROSS_INSTANCE` both read every row.
+- A named instance, `createInstance` and `destroyInstance`. `listInstances` answers an empty list, and `waitForIndexes` resolves, because an external instance builds no index. External tables have no instances, so the default instance and `CROSS_INSTANCE` both read every row.
 
 A read does not refuse a field that the declaration does not name. The field is absent, as on any document that lacks it.
 

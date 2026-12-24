@@ -258,11 +258,13 @@ export function GetCrossInstanceScanNotice(
 }
 
 /**
- * Settles once the schema is ready and its background index phase has settled, whatever the
- * phase's outcome. Nothing in the query path awaits it; it is how a caller observes the phase.
+ * Resolves once the schema is ready and its background index phase has built every declared index,
+ * and rejects with the reason when either failed or a disconnect stopped the phase. It answers the
+ * `waitForIndexes` stage, and no other query awaits it. An external schema has no index phase.
  */
 export async function WaitForIndexes(schemaId: string): Promise<void> {
   await WaitForSchemaReady(schemaId);
+  GetSchema(schemaId);
   await indexing.get(schemaId);
 }
 
@@ -277,7 +279,7 @@ export async function WaitForAllIndexes(): Promise<void> {
 
 /**
  * Settles once a write to the schema can rely on its unique indexes, which is when its background
- * index phase has settled — immediately for a schema that declares none.
+ * index phase has settled, whatever its outcome — immediately for a schema that declares none.
  *
  * Reads never wait for the index phase, since an index only changes how fast they run. A unique
  * index changes what a write is allowed to store, so a write that ran before it is built could
@@ -286,6 +288,7 @@ export async function WaitForAllIndexes(): Promise<void> {
  */
 export async function WaitForUniqueIndexes(schemaId: string): Promise<void> {
   if (guardedWrites.has(schemaId)) {
-    await WaitForIndexes(schemaId);
+    await WaitForSchemaReady(schemaId);
+    await Promise.allSettled([indexing.get(schemaId)]);
   }
 }

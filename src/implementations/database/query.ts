@@ -28,6 +28,7 @@ import { ApplyStages, CompileRelation } from "./pipeline";
 import { DuplicateKeyFailure } from "./duplicate-key";
 import {
   GetTableNames,
+  WaitForIndexes,
   WaitForSchemaReady,
   WaitForUniqueIndexes,
 } from "./schema";
@@ -45,6 +46,7 @@ import {
   CREATE_INSTANCE,
   DESTROY_INSTANCE,
   ID_COLUMN,
+  OptionsOf,
   type QueryStage,
 } from "./utils";
 import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
@@ -53,6 +55,7 @@ import { Render } from "./render";
 import {
   BuildRoot,
   CollectSchemaIds,
+  INSTANCE_STAGE,
   type RootSelection,
   SCHEMA_STAGE,
 } from "./selection";
@@ -83,7 +86,7 @@ interface CompiledQuery {
 
 const MISSING_SCHEMA_ID = "Lifecycle query is missing its schema id";
 
-const LIFECYCLE_STAGE_COUNT = 2;
+const WAIT_FOR_INDEXES = "waitForIndexes";
 
 /** What the driver's nullable `rowCount` means when it declines to count. */
 const NO_ROWS = 0;
@@ -96,6 +99,7 @@ const LIFECYCLE_HANDLERS = new Map<string, LifecycleHandler>([
       DestroyInstance(schemaId, GetTableNames(schemaId), stage),
   ],
   ["listInstances", ListInstances],
+  [WAIT_FOR_INDEXES, WaitForIndexes],
 ]);
 
 /**
@@ -112,27 +116,36 @@ const EXTERNAL_LIFECYCLE = new Map<string, LifecycleHandler>([
     (_schemaId, stage) => Promise.reject(ExternalInstanceRefusal(stage.stage)),
   ],
   ["listInstances", () => Promise.resolve([])],
+  [WAIT_FOR_INDEXES, WaitForIndexes],
 ]);
+
+function LifecycleStage(stages: QueryStage[]): QueryStage | undefined {
+  const [root, first, second] = stages;
+  if (root?.stage !== SCHEMA_STAGE) {
+    return undefined;
+  }
+  const waitsForSharedIndexes =
+    stages.length === 3 &&
+    first.stage === INSTANCE_STAGE &&
+    second.stage === WAIT_FOR_INDEXES;
+  if (waitsForSharedIndexes) {
+    return second;
+  }
+  return stages.length === 2 ? first : undefined;
+}
 
 /**
  * Dispatches a schema-rooted instance lifecycle query, or declines it synchronously.
  * The map is probed with `Object.hasOwn`, and the gate is awaited here rather than in `RunQuery`.
  */
 function Lifecycle(stages: QueryStage[]): Promise<LifecycleAnswer> | undefined {
-  if (
-    stages.length !== LIFECYCLE_STAGE_COUNT ||
-    stages[0].stage !== SCHEMA_STAGE
-  ) {
-    return undefined;
-  }
-  const stage = stages[1];
-  const handler = (IsExternal() ? EXTERNAL_LIFECYCLE : LIFECYCLE_HANDLERS).get(
-    stage.stage,
-  );
+  const stage = LifecycleStage(stages);
+  const handlers = IsExternal() ? EXTERNAL_LIFECYCLE : LIFECYCLE_HANDLERS;
+  const handler = stage && handlers.get(stage.stage);
   if (!handler) {
     return undefined;
   }
-  const schemaId: unknown = stages[0].options?.id;
+  const schemaId: unknown = OptionsOf(stages[0])?.id;
   assert(IsString(schemaId), MISSING_SCHEMA_ID);
   return WaitForSchemaReady(schemaId).then(() => handler(schemaId, stage));
 }
