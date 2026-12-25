@@ -257,7 +257,10 @@ for (const each of UNCOUNTED) {
   describe(`an external write by ${key} whose rows the statistics do not count`, () => {
     const ROWS = 18_000;
     const LIMIT_MS = 10_000;
-    const KEYS = Array.from({ length: 100 }, (_, index) => id(2 * index + 2));
+    const Keys = (length: number) =>
+      Array.from({ length }, (_, index) => id(2 * index + 2));
+    const KEYS = Keys(100);
+    const MANY_KEYS = Keys(300);
 
     const Old = (rows: Selection<SalesRow>) =>
       rows.filter((one) => one.key(field).eq(old));
@@ -277,6 +280,11 @@ for (const each of UNCOUNTED) {
         name: "a limit after keys",
         select: () => Rows(table).getAll(KEYS).slice(0, KEYS.length),
         count: KEYS.length,
+      },
+      {
+        name: "a limit above the matches after keys",
+        select: () => Rows(table).getAll(MANY_KEYS).slice(0, ROWS),
+        count: MANY_KEYS.length,
       },
     ];
 
