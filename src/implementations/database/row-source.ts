@@ -395,11 +395,12 @@ function CompositeOperand(
   return {
     sql: `ROW(${columns.join(", ")})`,
     order: columns,
-    bind: (other, operator) => {
+    bind: (other, operator, once) => {
       const document = JsonKeyOf(other);
-      const parts = conversions.map((convert, position) =>
-        convert(KeyPart(document, position, key.length), operator),
-      );
+      const parts = conversions.map((convert, position) => {
+        const part = convert(KeyPart(document, position, key.length), operator);
+        return once ? `(SELECT ${part})` : part;
+      });
       return `ROW(${parts.join(", ")})`;
     },
     numeric: false,
