@@ -2,7 +2,7 @@ import { Client } from "pg";
 
 import { Logger } from "../../logger";
 import { QuoteIdentifier } from "./sql";
-import { GetOptions } from "../../config";
+import { ConnectionConfig } from "../../config";
 import { CHANGE_CHANNEL } from "./changes";
 import { RegisterBeforeDisconnect } from "../../connection";
 
@@ -86,7 +86,7 @@ function Failed(err: Error) {
 }
 
 async function Establish(): Promise<void> {
-  const created = new Client({ connectionString: GetOptions().url });
+  const created = new Client(ConnectionConfig());
   created.on(ERROR, Failed);
   created.on(NOTIFICATION, (message) => {
     Announce(message.payload);

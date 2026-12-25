@@ -220,9 +220,9 @@ function UnusableSsl(config: ClientConfig): string | undefined {
 }
 
 /**
- * Where an `ssl` setting can come from, in the order to blame them: `url` alone, as the change-feed
- * listener connects; `pool.connectionString`, which replaces `url` in the pool; and `url` with `pool`
- * merged over it, as the pool connects.
+ * Where an `ssl` setting can come from, in the order to blame them: `url` alone;
+ * `pool.connectionString`, which replaces `url`; and `url` with `pool` merged over it, as every
+ * connection is opened.
  */
 function SslSources(url: string, pool: PoolConfig): SslSource[] {
   const sources: SslSource[] = [
@@ -315,6 +315,19 @@ export function GetOptions(): ResolvedOptions {
     throw new Error(NOT_CONFIGURED);
   }
   return resolved;
+}
+
+/**
+ * What `pg` opens a connection of the configured instance with: `url`, with `pool` merged over it.
+ * The pool and the change-feed listener share it, so both reach one server the same way.
+ */
+export function ConnectionConfig(): PoolConfig {
+  const { url, statementTimeoutMs, pool } = GetOptions();
+  return {
+    connectionString: url,
+    statement_timeout: statementTimeoutMs,
+    ...pool,
+  };
 }
 
 /** Whether the configured instance serves tables it does not own. */
