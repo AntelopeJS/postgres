@@ -96,9 +96,12 @@ function Qualified(functionName: string): string {
   return QualifiedName(REGISTRY_SCHEMA, functionName);
 }
 
-/** One trigger function body: log what the transition tables hold, announce it, stop. */
+/**
+ * One trigger function: log what the transition tables hold, announce it, stop. It runs in the
+ * session of whoever writes the table, so it sets the `search_path` its body is read under.
+ */
 function TriggerFunction(functionName: string, insert: string): string {
-  return `CREATE OR REPLACE FUNCTION ${Qualified(functionName)}() RETURNS trigger LANGUAGE plpgsql AS $fn$
+  return `CREATE OR REPLACE FUNCTION ${Qualified(functionName)}() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
 ${insert}
 ${NOTIFY}
