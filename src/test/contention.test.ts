@@ -1,9 +1,14 @@
 import { expect } from "chai";
-import { setTimeout as delay } from "node:timers/promises";
-import { Schema } from "@antelopejs/interface-database/schema";
+import type { Selection } from "@antelopejs/interface-database";
+import {
+  CROSS_INSTANCE,
+  type InstanceId,
+  Schema,
+} from "@antelopejs/interface-database/schema";
 import { StagedObject } from "@antelopejs/interface-database/common";
 
-import { AcquireClient, Query } from "../connection";
+import { Overtake } from "./overtake";
+import { Query } from "../connection";
 import { BuildRoot } from "../implementations/database/selection";
 import { DecodingContext } from "../implementations/database/context";
 import { CompileSubquery } from "../implementations/database/subquery";
@@ -33,23 +38,6 @@ const schema = new Schema<Tables>("atomic_contention", {
 });
 const table = schema.instance("tenant").table("records");
 const ID = "record";
-const LOCK_TIMEOUT_MS = 5000;
-const POLL_MS = 10;
-
-async function WaitForLock(pid: number): Promise<void> {
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const result = await Query(
-      "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1",
-      [pid],
-    );
-    if (result.rows[0]?.wait_event_type === "Lock") {
-      return;
-    }
-    await delay(POLL_MS);
-  }
-  throw new Error("competing writer never waited for the row lock");
-}
 
 function Compile(query: StagedObject) {
   const context = new DecodingContext({
@@ -70,33 +58,18 @@ function Compile(query: StagedObject) {
 }
 
 async function Compete(query: StagedObject, winner?: StagedObject) {
-  const first = await AcquireClient();
-  const second = await AcquireClient();
-  const pid = (
-    await second.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")
-  ).rows[0].pid;
-  try {
-    await first.query("BEGIN");
-    const a = Compile(
-      winner ??
-        table
-          .filter((row) => row.key("revision").eq("old"))
-          .update({ revision: "next", value: "writer-a" }),
-    );
-    expect((await first.query(a.sql, a.params)).rowCount).to.equal(1);
-    const b = Compile(query);
-    const pending = winner
-      ? ExecuteAtomicWrite(b.sql, b.params, second.query.bind(second))
-      : second.query(b.sql, b.params).then((result) => result.rowCount);
-    void pending.catch(() => {});
-    await WaitForLock(pid);
-    await first.query("COMMIT");
-    return await pending;
-  } finally {
-    await first.query("ROLLBACK");
-    first.release();
-    second.release();
-  }
+  const change = Compile(
+    winner ??
+      table
+        .filter((row) => row.key("revision").eq("old"))
+        .update({ revision: "next", value: "writer-a" }),
+  );
+  const { sql, params } = Compile(query);
+  return Overtake(change, async () =>
+    winner
+      ? ExecuteAtomicWrite(sql, params)
+      : (await Query(sql, params)).rowCount,
+  );
 }
 
 describe("legacy conditional writes under contention", () => {
@@ -120,14 +93,80 @@ describe("legacy conditional writes under contention", () => {
     expect(result).to.equal(1);
     expect((await table.get(ID).run())?.value).to.equal("writer-b");
   });
+});
 
-  it("reproduces a stale conditional delete removing an updated row", async () => {
-    const result = await Compete(
-      table.filter((row) => row.key("revision").eq("old")).delete(),
-    );
-    expect(result).to.equal(1);
-    expect(await table.get(ID).run()).to.equal(undefined);
+type Records = Selection<RecordValue>;
+
+interface SelectionCase {
+  name: string;
+  select: (rows: Records) => Records;
+  unselected: string[];
+}
+
+function Old(rows: Records): Records {
+  return rows.filter((row) => row.key("revision").eq("old"));
+}
+
+const SELECTIONS: SelectionCase[] = [
+  { name: "filters", select: Old, unselected: [] },
+  {
+    name: "filters and an order",
+    select: (rows) => Old(rows).orderBy("value"),
+    unselected: [],
+  },
+  {
+    name: "filters and a limit",
+    select: (rows) => Old(rows).orderBy("value").slice(0, 2),
+    unselected: ["c old 3"],
+  },
+  {
+    name: "filters and an offset",
+    select: (rows) => Old(rows).orderBy("value", "desc").slice(1),
+    unselected: ["c old 3"],
+  },
+];
+
+const SCOPES = {
+  "one instance": "tenant",
+  "every instance": CROSS_INSTANCE,
+} satisfies Record<string, InstanceId>;
+
+describe("a delete that waits for a row another transaction changes", () => {
+  const seeded = [
+    { _id: "a", revision: "old", value: "1" },
+    { _id: "b", revision: "old", value: "2" },
+    { _id: "c", revision: "old", value: "3" },
+  ];
+
+  beforeEach(async () => {
+    await table.delete().run();
+    await table.insert(seeded).run();
   });
+
+  async function Left(): Promise<string[]> {
+    const rows = await table.orderBy("_id").run();
+    return rows.map((row) => `${row._id} ${row.revision} ${row.value}`);
+  }
+
+  for (const [scope, instance] of Object.entries(SCOPES)) {
+    for (const { name, select, unselected } of SELECTIONS) {
+      const selected = seeded.length - unselected.length;
+      const Delete = () =>
+        select(schema.instance(instance).table("records")).delete().run();
+
+      it(`keeps a row that left ${name} in ${scope}, and does not count it`, async () => {
+        const change = Compile(table.get("a").update({ revision: "next" }));
+        expect(await Overtake(change, Delete)).to.equal(selected - 1);
+        expect(await Left()).to.deep.equal(["a next 1", ...unselected]);
+      });
+
+      it(`removes a row that changed and still meets ${name} in ${scope}`, async () => {
+        const change = Compile(table.get("a").update({ value: "0" }));
+        expect(await Overtake(change, Delete)).to.equal(selected);
+        expect(await Left()).to.deep.equal(unselected);
+      });
+    }
+  }
 });
 
 describe("atomic mutations under contention", () => {

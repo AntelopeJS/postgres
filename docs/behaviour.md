@@ -77,11 +77,17 @@ An `update(fn)` whose function returns an expression, such as `row.key("patch")`
 
 A document that is missing, `null` or not an object changes nothing. The MongoDB backend refuses a document that is not an object.
 
+### Deleting a selection
+
+`filter(...).delete()` puts the instance and the conditions of the selection in the `WHERE` clause of the target row, and so do `getAll(...).delete()` and `between(...).delete()`. When another transaction changes a selected row first, the delete waits for that transaction, then PostgreSQL checks the conditions again. A row that no longer meets them stays, and the count leaves it out.
+
+With `slice`, the delete picks its rows before it waits. A picked row that no longer meets the conditions stays, and no other row takes its place. The order is not checked again. The conditions of a query that filters after a `slice` are not checked again either, so such a delete can remove a row that has left the selection.
+
 ## Atomic single-record mutations
 
 `table.atomicMutation(id, request)` implements the atomic contract of `@antelopejs/interface-database`, in the range that the README compatibility table lists. `pnpm test` runs the interface's shared conformance suite against a real PostgreSQL, beside this module's own SQL, row-lock, storage, and fault tests.
 
-The adapter puts the instance, the identity, and the revision or scalar equality condition directly in the `WHERE` clause of the target row. It uses `RETURNING` to tell `applied` from `not-applied`. PostgreSQL checks those conditions again after a competing writer releases its row lock. The generic `filter(...).update(...)` and `filter(...).delete()` paths do not give this guarantee. Their identity subqueries can keep stale matches after a concurrent update.
+The adapter puts the instance, the identity, and the revision or scalar equality condition directly in the `WHERE` clause of the target row. It uses `RETURNING` to tell `applied` from `not-applied`. PostgreSQL checks those conditions again after a competing writer releases its row lock. The generic `filter(...).update(...)` path does not give this guarantee. Its identity subquery can keep stale matches after a concurrent update. For `filter(...).delete()`, see [Deleting a selection](#deleting-a-selection).
 
 A revision update replaces the supplied top-level fields and writes the new revision in the same statement. It never upserts or retries. A validation failure or a definitive PostgreSQL error response throws. Any other dispatch failure returns `unknown`, including a lost acknowledgement after commit. Callers must reconcile an `unknown` outcome and must not treat it as a failed match.
 

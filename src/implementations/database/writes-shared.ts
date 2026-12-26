@@ -9,6 +9,7 @@ import { type Compiled, QualifiedColumn, QuoteIdentifier } from "./sql";
 import { type Relation, RequireOrigin, type TableOrigin } from "./relation";
 import { AliasedColumns, ColumnRowSource, type RowSource } from "./row-source";
 import { FIRST_OPERAND } from "./stage";
+import { HasFlag, WHERE_BLOCKERS } from "./render";
 import { ClassifyMember, type DocumentView } from "./member";
 
 /**
@@ -105,6 +106,52 @@ export const NULL_VALUE = "NULL";
 export function WriteTable(origin: TableOrigin): string {
   const table = TableReference(origin.schemaId, origin.tableId);
   return `${table} AS ${QuoteIdentifier(WRITE_ALIAS)}`;
+}
+
+type KeyPredicate = (alias: string) => string;
+
+function DeleteWhere(
+  table: string,
+  alias: string,
+  predicates: string[],
+): WriteStatement {
+  const target = `DELETE FROM ${table} AS ${QuoteIdentifier(alias)}`;
+  return {
+    sql:
+      predicates.length === 0
+        ? target
+        : `${target} WHERE ${predicates.join(" AND ")}`,
+  };
+}
+
+/**
+ * The deleted row takes the relation's alias, so the relation's conditions apply to that row. When
+ * the delete waited for a transaction that changed the row, PostgreSQL checks them again on the new
+ * version and keeps a row that left the selection. It does not select the keys again. Conditions
+ * alone also need no join of the table with itself, which the planner runs as one scan of the
+ * instance per row when its statistics are older than the instance's rows.
+ *
+ * Row bounds need the key as well. The conditions then sit in a `CASE`, which no index serves,
+ * because an index on them brings that scan per row back.
+ */
+export function DeleteSelected(
+  table: string,
+  relation: Relation,
+  byKey: KeyPredicate,
+): WriteStatement {
+  const readsTable = relation.from === table;
+  if (!readsTable) {
+    return DeleteWhere(table, WRITE_ALIAS, [byKey(WRITE_ALIAS)]);
+  }
+  const { alias, where } = relation;
+  if (!HasFlag(relation, WHERE_BLOCKERS)) {
+    return DeleteWhere(table, alias, where);
+  }
+  const rechecked =
+    where.length === 0
+      ? []
+      : [`(CASE WHEN ${where.join(" AND ")} THEN TRUE END)`];
+  return DeleteWhere(table, alias, [byKey(alias), ...rechecked]);
 }
 
 /**

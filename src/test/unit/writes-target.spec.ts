@@ -7,7 +7,6 @@ import {
 
 import {
   CrossInstanceRoot,
-  EVERY_ROW,
   expectBalancedLedger,
   FROM_TABLE,
   IdentityPredicate,
@@ -23,7 +22,7 @@ import {
 } from "./pipeline-fixture";
 
 const DELETE_FROM = `DELETE FROM ${TABLE} AS "w0"`;
-const INSTANCE_PREDICATE = '"_instance" = ';
+const DELETE_FROM_ROOT = `DELETE FROM ${TABLE} AS "${ROOT_ALIAS}"`;
 const DELETE_STAGE = "delete";
 const KEY = "k";
 const NAME = "a";
@@ -57,6 +56,19 @@ function Deletes(rendered: string, alias?: string): string {
   return `${DELETE_FROM} WHERE ${IdentityPredicate(rendered, alias)}`;
 }
 
+function DeletesWhere(conditions: string): string {
+  return `${DELETE_FROM_ROOT} WHERE ${conditions}`;
+}
+
+function DeletesBounded(rendered: string, conditions: string): string {
+  const key = `"${ROOT_ALIAS}"."_instance", "${ROOT_ALIAS}"."_id"`;
+  const wrapped = `"${WRAP_ALIAS}"."_instance", "${WRAP_ALIAS}"."_id"`;
+  return DeletesWhere(
+    `(${key}) IN (SELECT ${wrapped} FROM (${rendered}) AS "${WRAP_ALIAS}")` +
+      ` AND (CASE WHEN ${conditions} THEN TRUE END)`,
+  );
+}
+
 /** The clamp a caller-supplied row bound compiles to, at the position the stage bound it. */
 function Bound(position: number): string {
   return (
@@ -65,10 +77,12 @@ function Bound(position: number): string {
   );
 }
 
+const ONE_INSTANCE = `("${ROOT_ALIAS}"."_instance" = ($1::text))`;
+
+const ADULTS = `${ONE_INSTANCE} AND (("${ROOT_ALIAS}"."age" >= ($2::double precision)))`;
+
 const SLICED =
-  `SELECT ${ROW_COLUMNS} ${FROM_TABLE}` +
-  ` WHERE ("${ROOT_ALIAS}"."_instance" = ($1::text))` +
-  ` AND (("${ROOT_ALIAS}"."age" >= ($2::double precision)))` +
+  `SELECT ${ROW_COLUMNS} ${FROM_TABLE} WHERE ${ADULTS}` +
   ` LIMIT ${Bound(SLICE_COUNT_PARAM)} OFFSET ${Bound(SLICE_OFFSET_PARAM)}`;
 
 function Sliced(): Written {
@@ -106,8 +120,16 @@ function MappedQuery(): StagedObject {
 }
 
 describe("the delete statement", () => {
-  it("wraps the base relation, instance predicate and all", () => {
-    expect(Sql(Write(Root().delete()))).to.equal(Deletes(EVERY_ROW));
+  it("keeps the instance on the row it deletes", () => {
+    expect(Sql(Write(Root().delete()))).to.equal(DeletesWhere(ONE_INSTANCE));
+  });
+
+  it("keeps the filters on the row it deletes, whatever the order", () => {
+    const adults = Root().filter((doc) => doc.key("age").ge(MINIMUM_AGE));
+    expect(Sql(Write(adults.delete()))).to.equal(DeletesWhere(ADULTS));
+    expect(Sql(Write(adults.orderBy("age").delete()))).to.equal(
+      DeletesWhere(ADULTS),
+    );
   });
 
   it("answers a count rather than a list of keys", () => {
@@ -115,7 +137,7 @@ describe("the delete statement", () => {
   });
 
   it("carries a slice's row bounds into the subselect rather than dropping them", () => {
-    expect(Sql(Sliced())).to.equal(Deletes(SLICED));
+    expect(Sql(Sliced())).to.equal(DeletesBounded(SLICED, ADULTS));
   });
 
   it("keeps the ordering the row bounds were taken against", () => {
@@ -123,11 +145,11 @@ describe("the delete statement", () => {
       Root().orderBy("age", "desc").slice(SORTED_OFFSET, SORTED_COUNT).delete(),
     );
     expect(Sql(written)).to.equal(
-      Deletes(
-        `SELECT ${ROW_COLUMNS} ${FROM_TABLE}` +
-          ` WHERE ("${ROOT_ALIAS}"."_instance" = ($1::text))` +
+      DeletesBounded(
+        `SELECT ${ROW_COLUMNS} ${FROM_TABLE} WHERE ${ONE_INSTANCE}` +
           ` ORDER BY "${ROOT_ALIAS}"."age" DESC` +
           ` LIMIT ${Bound(SORTED_COUNT_PARAM)} OFFSET ${Bound(SORTED_OFFSET_PARAM)}`,
+        ONE_INSTANCE,
       ),
     );
   });
@@ -168,10 +190,7 @@ describe("the delete statement", () => {
 describe("delete under CROSS_INSTANCE", () => {
   it("removes the rows of every instance, predicating on none of them", () => {
     const written = Write(CrossInstanceRoot().delete());
-    expect(Sql(written)).to.equal(
-      Deletes(`SELECT ${ROW_COLUMNS} ${FROM_TABLE}`),
-    );
-    expect(Sql(written)).to.not.contain(INSTANCE_PREDICATE);
+    expect(Sql(written)).to.equal(DELETE_FROM_ROOT);
     expect(written.context.params.all()).to.deep.equal([]);
   });
 
