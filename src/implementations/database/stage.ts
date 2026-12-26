@@ -5,7 +5,12 @@ import { DecodeValue } from "./value";
 import type { DecodingContext } from "./context";
 import { JsonRowSource, type RowSource } from "./row-source";
 import { IsString } from "./guards";
-import { ClassifyMember } from "./member";
+import { ClassifyMember, type ListMember } from "./member";
+
+interface UnboundList {
+  list: ListMember;
+  bindAsJson(): Compiled;
+}
 
 /**
  * Accumulator threaded through the stages of one expression.
@@ -15,7 +20,7 @@ import { ClassifyMember } from "./member";
  * zone recorded by `date_with_timezone` and consumed by the date-part stages.
  */
 export interface ExpressionState {
-  current?: Compiled | RowSource;
+  current?: Compiled | RowSource | UnboundList;
   timezone?: string;
 }
 
@@ -45,25 +50,45 @@ export const SECOND_OPERAND = 1;
 
 const EMPTY_STATE = "Expression has no value to operate on";
 
-function RequireCurrent(state: ExpressionState): Compiled | RowSource {
+function RequireCurrent(
+  state: ExpressionState,
+): Compiled | RowSource | UnboundList {
   if (!state.current) {
     throw new Error(EMPTY_STATE);
   }
   return state.current;
 }
 
-function IsCompiled(current: Compiled | RowSource): current is Compiled {
+function IsCompiled(
+  current: Compiled | RowSource | UnboundList,
+): current is Compiled {
   return "sql" in current;
+}
+
+function IsUnboundList(
+  current: Compiled | RowSource | UnboundList,
+): current is UnboundList {
+  return "list" in current;
+}
+
+export function UnboundListOf(state: ExpressionState): ListMember | undefined {
+  const current = RequireCurrent(state);
+  return IsUnboundList(current) ? current.list : undefined;
 }
 
 export function AsValue(state: ExpressionState): Compiled {
   const current = RequireCurrent(state);
+  if (IsUnboundList(current)) {
+    return current.bindAsJson();
+  }
   return IsCompiled(current) ? current : current.toJson();
 }
 
 export function AsSource(state: ExpressionState): RowSource {
   const current = RequireCurrent(state);
-  return IsCompiled(current) ? new JsonRowSource(current) : current;
+  return IsCompiled(current) || IsUnboundList(current)
+    ? new JsonRowSource(AsValue(state))
+    : current;
 }
 
 export function RequireOperand(

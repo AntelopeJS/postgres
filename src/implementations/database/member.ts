@@ -176,7 +176,7 @@ export function ClassifyMember(
     return {
       ...of("list"),
       identity: list,
-      items: () => list.map((item) => ClassifyMember(item)),
+      items: () => Array.from(list, (item) => ClassifyMember(item)),
       constant: () => (list.every(IsConstantJson) ? list : undefined),
     };
   }

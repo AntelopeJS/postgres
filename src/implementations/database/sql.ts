@@ -9,8 +9,10 @@ export type ConstantJson =
   | ConstantJson[]
   | { [key: string]: ConstantJson | undefined };
 
-/** A value bound as a statement parameter: a scalar, a date, or json sent whole. */
-export type ParamValue = ConstantJson | Date;
+export type ScalarParam = string | number | boolean | Date;
+
+/** A value bound as a statement parameter: a scalar, a list of scalars, or json sent whole. */
+export type ParamValue = ConstantJson | ScalarParam | ScalarParam[];
 
 export interface Compiled {
   sql: string;
