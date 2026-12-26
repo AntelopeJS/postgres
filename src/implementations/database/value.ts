@@ -4,6 +4,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { Cast, UnifyAll } from "./coerce";
 import type { ArgumentBinding, DecodingContext } from "./context";
+import { BuildJson } from "./jsonb";
 import {
   type Compiled,
   type ConstantJson,
@@ -141,7 +142,7 @@ function ListOf(values: Compiled[]): Compiled {
   const elem = UnifyAll(values.map((value) => value.type));
   const items = values.map((value) => Cast(value, OPAQUE).sql);
   return {
-    sql: `jsonb_build_array(${items.join(", ")})`,
+    sql: BuildJson("jsonb_build_array", items),
     type: ArrayOf(elem),
     parts: { values, rebuild: ListOf },
   };
@@ -156,7 +157,7 @@ function RecordOf(names: string[], values: Compiled[]): Compiled {
     keyTypes[name] = value.type;
   });
   const record: Compiled = {
-    sql: `jsonb_build_object(${members.join(", ")})`,
+    sql: BuildJson("jsonb_build_object", members),
     type: JsonOf(keyTypes),
   };
   if (names.length === 0) {

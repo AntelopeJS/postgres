@@ -15,6 +15,26 @@ export function TextArray(names: readonly string[]): string {
   return `array[${literals.join(", ")}]::${PhysicalType(TEXT)}[]`;
 }
 
+const POSTGRES_MAX_FUNCTION_ARGUMENTS = 100;
+
+type JsonBuilder = "jsonb_build_object" | "jsonb_build_array";
+
+/** One jsonb container out of any number of arguments, joined from several calls past the limit. */
+export function BuildJson(
+  builder: JsonBuilder,
+  args: readonly string[],
+): string {
+  const count = Math.max(
+    1,
+    Math.ceil(args.length / POSTGRES_MAX_FUNCTION_ARGUMENTS),
+  );
+  const calls = Array.from({ length: count }, (_, call) => {
+    const start = call * POSTGRES_MAX_FUNCTION_ARGUMENTS;
+    return `${builder}(${args.slice(start, start + POSTGRES_MAX_FUNCTION_ARGUMENTS).join(", ")})`;
+  });
+  return calls.length === 1 ? calls[0] : `(${calls.join(" || ")})`;
+}
+
 /** jsonb's own names for the two container kinds, which every guard in the compiler reads. */
 export const OBJECT_TYPEOF = "object";
 export const ARRAY_TYPEOF = "array";
