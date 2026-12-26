@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.4.15
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.14...v0.4.15)
+
+### 🔥 Performance
+
+- **includes:** Match a value against a constant list of its type with = ANY ([#191](https://github.com/AntelopeJS/postgres/pull/191))
+
+### 🩹 Fixes
+
+- **delete:** Keep the conditions of a selection on the row it deletes ([#190](https://github.com/AntelopeJS/postgres/pull/190))
+- **insert:** Build a json value of more than 50 keys in several calls ([#192](https://github.com/AntelopeJS/postgres/pull/192))
+- **update:** Keep the conditions of a selection on the row it updates ([#193](https://github.com/AntelopeJS/postgres/pull/193))
+- **external:** Read the keys of a slice once, and check a filter after it again ([#195](https://github.com/AntelopeJS/postgres/pull/195))
+- **writes:** Check a filter after a slice again on the row it writes ([#196](https://github.com/AntelopeJS/postgres/pull/196))
+- **external:** Read the keys of a slice once for a composite key ([#197](https://github.com/AntelopeJS/postgres/pull/197))
+- **external:** Decode the composite keys of a getAll once per statement ([#198](https://github.com/AntelopeJS/postgres/pull/198))
+- **feeds:** Open the change listener like the pool, and give the log functions their own search_path ([#200](https://github.com/AntelopeJS/postgres/pull/200))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#199](https://github.com/AntelopeJS/postgres/pull/199))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.4.14
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.13...v0.4.14)
