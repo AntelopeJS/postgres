@@ -234,6 +234,7 @@ export function Nested(relation: Relation, context: DecodingContext): Relation {
     ? ValueRelation(from, alias, projection.type)
     : TableRelation(from, alias, RequireOrigin(relation), "output");
   wrapped.single = relation.single;
+  wrapped.atMost = relation.atMost;
   wrapped.absent = relation.absent;
   return wrapped;
 }

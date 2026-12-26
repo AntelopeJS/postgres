@@ -14,7 +14,12 @@ import { TableReference } from "./identifier";
 import { type TableOrigin } from "./relation";
 import { Render } from "./render";
 import { GuardJson, OBJECT_TYPEOF, TextArray } from "./jsonb";
-import { EXTRA_COLUMN, ID_COLUMN, type QueryStage } from "./utils";
+import {
+  EXTRA_COLUMN,
+  ID_COLUMN,
+  INSTANCE_COLUMN,
+  type QueryStage,
+} from "./utils";
 import {
   type Compiled,
   JsonKey,
@@ -43,18 +48,21 @@ import {
 } from "./payload";
 import {
   Assignment,
-  DeleteSelected,
   EMPTY_EXTRA,
   EXISTING_EXTRA,
   MergeExtra,
   NULL_VALUE,
   RefuseCrossInstance,
+  type RowPicks,
+  RowsOf,
+  type TargetedRows,
   WRITE_ALIAS,
   type WriteCompiler,
   WriteRowSource,
   type WriteStatement,
   WriteTable,
   type WriteTarget,
+  WriteWhere,
 } from "./writes-shared";
 import { ClassifyMember, type DocumentView } from "./member";
 
@@ -75,14 +83,60 @@ function KeyTuple(alias: string): string {
  * The `WHERE` predicate addressing exactly the rows the read pipeline found, by their identity.
  * Wrapped so the arities agree, and keyed off `PRIMARY_KEY_COLUMNS` since the comparison is positional.
  */
-function IdentityTarget(
-  target: WriteTarget,
-  context: DecodingContext,
-  alias = WRITE_ALIAS,
-): string {
+function IdentityTarget(target: WriteTarget, context: DecodingContext): string {
   const source = context.nextAlias();
   const wrapped = `(${Render(target.relation)}) AS ${QuoteIdentifier(source)}`;
-  return `(${KeyTuple(alias)}) IN (SELECT ${KeyTuple(source)} FROM ${wrapped})`;
+  return `(${KeyTuple(WRITE_ALIAS)}) IN (SELECT ${KeyTuple(source)} FROM ${wrapped})`;
+}
+
+function LengthPrefixedKey(alias: string): string {
+  const instance = QualifiedColumn(alias, INSTANCE_COLUMN);
+  return `(length(${instance}) || ' ' || ${instance} || ${QualifiedColumn(alias, ID_COLUMN)})`;
+}
+
+function PickedFirst(
+  target: WriteTarget,
+  context: DecodingContext,
+): TargetedRows {
+  const source = context.nextAlias();
+  const selected = Render(target.relation);
+  const picks: RowPicks = {
+    sql: `SELECT ${KeyTuple(source)}, ${LengthPrefixedKey(source)} AS "key" FROM (${selected}) AS ${QuoteIdentifier(source)}`,
+    params: context.params.all(),
+    instances: [],
+    ids: [],
+    keys: [],
+  };
+  const OneOf = (value: string, list: string[]) =>
+    `(${value} = ANY (${context.params.add(list)}::text[]))`;
+  const namesEveryParameter = `(TRUE OR EXISTS (${selected}))`;
+  return {
+    conditions: [
+      OneOf(QualifiedColumn(WRITE_ALIAS, INSTANCE_COLUMN), picks.instances),
+      OneOf(QualifiedColumn(WRITE_ALIAS, ID_COLUMN), picks.ids),
+      OneOf(LengthPrefixedKey(WRITE_ALIAS), picks.keys),
+      namesEveryParameter,
+    ],
+    picks,
+  };
+}
+
+const MAX_ONE_STATEMENT_ROWS = 100;
+
+function TargetRows(
+  target: WriteTarget,
+  context: DecodingContext,
+): TargetedRows {
+  const { relation, origin } = target;
+  const fitsOneStatement =
+    relation.single ||
+    (relation.atMost !== undefined &&
+      relation.atMost <= MAX_ONE_STATEMENT_ROWS);
+  return RowsOf(TableReference(origin.schemaId, origin.tableId), relation, () =>
+    fitsOneStatement
+      ? { conditions: [IdentityTarget(target, context)] }
+      : PickedFirst(target, context),
+  );
 }
 
 /** One column a write assigns, beside the value it assigns to it, both already compiled. */
@@ -134,20 +188,16 @@ function ChangedFrom(
  * The rows the statement changes: those the pipeline found, narrowed by any asserted `_id`.
  * The assertion is a predicate and never an assignment, so a foreign key answers 0 rather than raising.
  */
-function TargetedRows(
-  target: WriteTarget,
-  changed: ChangedColumns,
-  context: DecodingContext,
-): string {
-  const predicates = [IdentityTarget(target, context)];
+function NarrowedRows(rows: TargetedRows, changed: ChangedColumns): string[] {
+  const conditions = [...rows.conditions];
   if (changed.identity) {
     const key = QualifiedColumn(WRITE_ALIAS, ID_COLUMN);
-    predicates.push(`(${key} = ${changed.identity.sql})`);
+    conditions.push(`(${key} = ${changed.identity.sql})`);
   }
   if (changed.modified) {
-    predicates.push(changed.modified);
+    conditions.push(changed.modified);
   }
-  return predicates.join(" AND ");
+  return conditions;
 }
 
 /**
@@ -172,14 +222,15 @@ function RequireAddressedRow(
 function UpdateStatement(
   target: WriteTarget,
   stage: QueryStage,
+  rows: TargetedRows,
   changed: ChangedColumns,
-  context: DecodingContext,
 ): WriteStatement {
   RequireAddressedRow(target, stage, changed.identity);
-  const where = TargetedRows(target, changed, context);
   const table = WriteTable(target.origin);
+  const where = WriteWhere(NarrowedRows(rows, changed));
   return {
-    sql: `UPDATE ${table} SET ${changed.assignments} WHERE ${where}`,
+    sql: `UPDATE ${table} SET ${changed.assignments}${where}`,
+    picks: rows.picks,
   };
 }
 
@@ -376,6 +427,7 @@ function MappedColumns(
  * states what it costs.
  */
 export const UpdateWrite: WriteCompiler = (target, stage, context) => {
+  const rows = TargetRows(target, context);
   const changed =
     IsQueryStage(stage, "update") && UpdatesByFunction(stage)
       ? MappedColumns(target, stage, stage.args[FIRST_OPERAND], context)
@@ -383,7 +435,7 @@ export const UpdateWrite: WriteCompiler = (target, stage, context) => {
           ChangedPayload(ChangedDocument(stage), target, context),
           stage,
         );
-  return UpdateStatement(target, stage, changed, context);
+  return UpdateStatement(target, stage, rows, changed);
 };
 
 /**
@@ -395,13 +447,14 @@ export const UpdateWrite: WriteCompiler = (target, stage, context) => {
  */
 export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
   RefuseCrossInstance(target, stage);
+  const rows = TargetRows(target, context);
   const document = ChangedDocument(stage);
   const split = ChangedPayload(document, target, context);
   const changed = ChangedFrom(
     ReplacedColumns(split, target.origin.model),
     split.identity,
   );
-  return UpdateStatement(target, stage, changed, context);
+  return UpdateStatement(target, stage, rows, changed);
 };
 
 /**
@@ -413,9 +466,10 @@ export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
  * `table.delete()` in four `after` hooks. The answer is the count the driver reports, since a
  * delete knows nothing in advance.
  */
-export const DeleteWrite: WriteCompiler = (target, _stage, context) =>
-  DeleteSelected(
-    TableReference(target.origin.schemaId, target.origin.tableId),
-    target.relation,
-    (alias) => IdentityTarget(target, context, alias),
-  );
+export const DeleteWrite: WriteCompiler = (target, _stage, context) => {
+  const { conditions, picks } = TargetRows(target, context);
+  return {
+    sql: `DELETE FROM ${WriteTable(target.origin)}${WriteWhere(conditions)}`,
+    picks,
+  };
+};

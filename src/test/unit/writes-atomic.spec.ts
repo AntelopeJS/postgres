@@ -23,9 +23,9 @@ describe("the atomic mutation statement", () => {
     const write = Write(Root().atomicMutation("one", UPDATE));
     const sql = WrittenSql(write);
     expect(sql).to.include(
-      'WHERE "w0"."_instance" = ($1::text) AND "w0"."_id" = ($2::text) AND "w0"."name" = ($3::text)',
+      'WHERE "t0"."_instance" = ($1::text) AND "t0"."_id" = ($2::text) AND "t0"."name" = ($3::text)',
     );
-    expect(sql).to.include('RETURNING "w0"."_id"');
+    expect(sql).to.include('RETURNING "t0"."_id"');
     expect(sql).not.to.include("SELECT");
     expect(sql).not.to.include("ON CONFLICT");
     expect(write.context.params.all()).to.deep.equal([

@@ -21,8 +21,7 @@ import {
   type Written,
 } from "./pipeline-fixture";
 
-const DELETE_FROM = `DELETE FROM ${TABLE} AS "w0"`;
-const DELETE_FROM_ROOT = `DELETE FROM ${TABLE} AS "${ROOT_ALIAS}"`;
+const DELETE_FROM = `DELETE FROM ${TABLE} AS "${ROOT_ALIAS}"`;
 const DELETE_STAGE = "delete";
 const KEY = "k";
 const NAME = "a";
@@ -57,7 +56,7 @@ function Deletes(rendered: string, alias?: string): string {
 }
 
 function DeletesWhere(conditions: string): string {
-  return `${DELETE_FROM_ROOT} WHERE ${conditions}`;
+  return `${DELETE_FROM} WHERE ${conditions}`;
 }
 
 function DeletesBounded(rendered: string, conditions: string): string {
@@ -176,7 +175,9 @@ describe("the delete statement", () => {
 
   it("renders the relation exactly once, however deep the pipeline wrapped it", () => {
     const written = Wrapped();
-    expect(Occurrences(Sql(written), FROM_TABLE)).to.equal(1);
+    expect(Occurrences(Sql(written), `${ROW_COLUMNS} ${FROM_TABLE}`)).to.equal(
+      1,
+    );
     expect(Occurrences(Sql(written), "SELECT")).to.equal(NESTING_LEVELS);
   });
 
@@ -190,7 +191,7 @@ describe("the delete statement", () => {
 describe("delete under CROSS_INSTANCE", () => {
   it("removes the rows of every instance, predicating on none of them", () => {
     const written = Write(CrossInstanceRoot().delete());
-    expect(Sql(written)).to.equal(DELETE_FROM_ROOT);
+    expect(Sql(written)).to.equal(DELETE_FROM);
     expect(written.context.params.all()).to.deep.equal([]);
   });
 

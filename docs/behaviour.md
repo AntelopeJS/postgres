@@ -77,17 +77,19 @@ An `update(fn)` whose function returns an expression, such as `row.key("patch")`
 
 A document that is missing, `null` or not an object changes nothing. The MongoDB backend refuses a document that is not an object.
 
-### Deleting a selection
+### Writing a selection
 
-`filter(...).delete()` puts the instance and the conditions of the selection in the `WHERE` clause of the target row, and so do `getAll(...).delete()` and `between(...).delete()`. When another transaction changes a selected row first, the delete waits for that transaction, then PostgreSQL checks the conditions again. A row that no longer meets them stays, and the count leaves it out.
+`filter(...).delete()`, `filter(...).update(...)` and `filter(...).replace(...)` put the instance and the conditions of the selection in the `WHERE` clause of the target row. The same writes after `getAll(...)` and `between(...)` do too. When another transaction changes a selected row first, the write waits for that transaction, then PostgreSQL checks the conditions again. The write leaves a row that no longer meets them as the other transaction left it, and the count leaves it out.
 
-With `slice`, the delete picks its rows before it waits. A picked row that no longer meets the conditions stays, and no other row takes its place. The order is not checked again. The conditions of a query that filters after a `slice` are not checked again either, so such a delete can remove a row that has left the selection.
+With `slice`, the write picks its rows before it waits. It leaves a picked row that no longer meets the conditions, and no other row takes its place. The order is not checked again. The conditions of a query that filters after a `slice` are not checked again either, so such a write can reach a row that has left the selection.
+
+A write after a `slice` that can select more than 100 rows, or that names no count, runs as two statements on a table that this module manages. The first statement reads the keys of the rows into the memory of the process, and the second writes those rows. To write millions of rows, select them with conditions alone, or call the write once per batch.
 
 ## Atomic single-record mutations
 
 `table.atomicMutation(id, request)` implements the atomic contract of `@antelopejs/interface-database`, in the range that the README compatibility table lists. `pnpm test` runs the interface's shared conformance suite against a real PostgreSQL, beside this module's own SQL, row-lock, storage, and fault tests.
 
-The adapter puts the instance, the identity, and the revision or scalar equality condition directly in the `WHERE` clause of the target row. It uses `RETURNING` to tell `applied` from `not-applied`. PostgreSQL checks those conditions again after a competing writer releases its row lock. The generic `filter(...).update(...)` path does not give this guarantee. Its identity subquery can keep stale matches after a concurrent update. For `filter(...).delete()`, see [Deleting a selection](#deleting-a-selection).
+The adapter puts the instance, the identity, and the revision or scalar equality condition directly in the `WHERE` clause of the target row. It uses `RETURNING` to tell `applied` from `not-applied`. PostgreSQL checks those conditions again after a competing writer releases its row lock. For `filter(...).update(...)` and `filter(...).delete()`, see [Writing a selection](#writing-a-selection).
 
 A revision update replaces the supplied top-level fields and writes the new revision in the same statement. It never upserts or retries. A validation failure or a definitive PostgreSQL error response throws. Any other dispatch failure returns `unknown`, including a lost acknowledgement after commit. Callers must reconcile an `unknown` outcome and must not treat it as a failed match.
 

@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import { TableReference } from "./identifier";
-import type { DecodingContext } from "./context";
+import { type DecodingContext, ROOT_ALIAS } from "./context";
 import { EXTRA_COLUMN, type QueryStage } from "./utils";
 import type { InstanceScope, RootSelection } from "./selection";
 import { type Compiled, QualifiedColumn, QuoteIdentifier } from "./sql";
@@ -62,6 +62,21 @@ export interface WriteStatement {
   validation?: WriteValidation;
   /** The statement answers the written rows' `_id`s, in input order, rather than a count. */
   returnsIds?: boolean;
+  /** A read of the rows to write, to run before the statement. */
+  picks?: RowPicks;
+}
+
+/**
+ * A read of the keys of the rows to write, and the lists it fills. Each list is already bound as a
+ * parameter of the write, so the write runs only once the read filled them. PostgreSQL hashes a bound
+ * list, so any plan of the write reads the instance at most once, whatever its statistics say.
+ */
+export interface RowPicks {
+  sql: string;
+  params: unknown[];
+  instances: string[];
+  ids: string[];
+  keys: string[];
 }
 
 export interface WriteValidation {
@@ -85,14 +100,12 @@ export type WriteCompiler = (
 ) => WriteStatement;
 
 /**
- * The alias a write statement gives the table it targets.
+ * The alias a write statement gives the table it targets, which is the one the query's root took.
  *
- * It must stay disjoint from the aliases {@link DecodingContext} hands out, which is what lets the
- * identity subselect be addressed from outside it: an inner alias equal to this one shadows the
- * target, leaves every row compared against itself, and removes or rewrites the whole table with
- * no error anywhere.
+ * The conditions of a selection therefore apply to the row being written as they are. A subselect
+ * that reads the root again shadows the target, so nothing inside one may refer to the row.
  */
-export const WRITE_ALIAS = "w0";
+export const WRITE_ALIAS = ROOT_ALIAS;
 export const EMPTY_EXTRA = "'{}'::jsonb";
 export const NULL_VALUE = "NULL";
 
@@ -108,60 +121,53 @@ export function WriteTable(origin: TableOrigin): string {
   return `${table} AS ${QuoteIdentifier(WRITE_ALIAS)}`;
 }
 
-type KeyPredicate = (alias: string) => string;
-
-function DeleteWhere(
-  table: string,
-  alias: string,
-  predicates: string[],
-): WriteStatement {
-  const target = `DELETE FROM ${table} AS ${QuoteIdentifier(alias)}`;
-  return {
-    sql:
-      predicates.length === 0
-        ? target
-        : `${target} WHERE ${predicates.join(" AND ")}`,
-  };
+/** The conditions on the row a write changes, and the read that has to run first where one does. */
+export interface TargetedRows {
+  conditions: string[];
+  picks?: RowPicks;
 }
 
 /**
- * The deleted row takes the relation's alias, so the relation's conditions apply to that row. When
- * the delete waited for a transaction that changed the row, PostgreSQL checks them again on the new
- * version and keeps a row that left the selection. It does not select the keys again. Conditions
- * alone also need no join of the table with itself, which the planner runs as one scan of the
- * instance per row when its statistics are older than the instance's rows.
+ * The relation's own conditions, on the row being written. When the write waited for a transaction
+ * that changed the row, PostgreSQL checks them again on the new version and leaves a row that left
+ * the selection. It does not select the keys again. Conditions alone also need no join of the table
+ * with itself, which the planner runs as one scan of the instance per row when its statistics are
+ * older than the instance's rows.
  *
  * Row bounds need the key as well. The conditions then sit in a `CASE`, which no index serves,
  * because an index on them brings that scan per row back.
  */
-export function DeleteSelected(
+export function RowsOf(
   table: string,
   relation: Relation,
-  byKey: KeyPredicate,
-): WriteStatement {
-  const readsTable = relation.from === table;
-  if (!readsTable) {
-    return DeleteWhere(table, WRITE_ALIAS, [byKey(WRITE_ALIAS)]);
+  byKey: () => TargetedRows,
+): TargetedRows {
+  const { where } = relation;
+  if (relation.from !== table) {
+    return byKey();
   }
-  const { alias, where } = relation;
   if (!HasFlag(relation, WHERE_BLOCKERS)) {
-    return DeleteWhere(table, alias, where);
+    return { conditions: where };
   }
-  const rechecked =
-    where.length === 0
-      ? []
-      : [`(CASE WHEN ${where.join(" AND ")} THEN TRUE END)`];
-  return DeleteWhere(table, alias, [byKey(alias), ...rechecked]);
+  const { conditions, picks } = byKey();
+  if (where.length === 0) {
+    return { conditions, picks };
+  }
+  const rechecked = `(CASE WHEN ${where.join(" AND ")} THEN TRUE END)`;
+  return { conditions: [...conditions, rechecked], picks };
+}
+
+/** The `WHERE` clause of a write, or nothing where it writes every row. */
+export function WriteWhere(conditions: string[]): string {
+  return conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`;
 }
 
 /**
  * The row an assignment's own expressions read, which is the row being written.
  *
- * A mapper's lambda parameter binds here rather than to the relation the query read: that
- * relation's alias is scoped to the identity subselect and is not visible in the `SET` list at
- * all, so an expression compiled against it emits `42P01 missing FROM-clause entry`. Every `SET`
- * expression sees the row as it was *before* the statement, which is SQL's own rule and is the
- * semantics a mapper wants.
+ * A mapper's lambda parameter binds here rather than to the relation the query read, which may be a
+ * subselect whose alias the `SET` list cannot see. Every `SET` expression sees the row as it was
+ * *before* the statement, which is SQL's own rule and is the semantics a mapper wants.
  */
 export function WriteRowSource(origin: TableOrigin): RowSource {
   return new ColumnRowSource(AliasedColumns(WRITE_ALIAS), origin.model);

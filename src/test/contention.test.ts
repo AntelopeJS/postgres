@@ -72,7 +72,7 @@ async function Compete(query: StagedObject, winner?: StagedObject) {
   );
 }
 
-describe("legacy conditional writes under contention", () => {
+describe("a conditional update under contention", () => {
   beforeEach(async () => {
     await table.delete().run();
     await table
@@ -84,14 +84,14 @@ describe("legacy conditional writes under contention", () => {
       .run();
   });
 
-  it("reproduces two different patches matching one stale revision", async () => {
+  it("applies only one of two patches that match one revision", async () => {
     const result = await Compete(
       table
         .filter((row) => row.key("revision").eq("old"))
         .update({ revision: "next", value: "writer-b" }),
     );
-    expect(result).to.equal(1);
-    expect((await table.get(ID).run())?.value).to.equal("writer-b");
+    expect(result).to.equal(0);
+    expect((await table.get(ID).run())?.value).to.equal("writer-a");
   });
 });
 
@@ -126,12 +126,43 @@ const SELECTIONS: SelectionCase[] = [
   },
 ];
 
-const SCOPES = {
-  "one instance": "tenant",
-  "every instance": CROSS_INSTANCE,
-} satisfies Record<string, InstanceId>;
+interface ScopeCase {
+  scope: string;
+  instance: InstanceId;
+}
 
-describe("a delete that waits for a row another transaction changes", () => {
+const SCOPES: ScopeCase[] = [
+  { scope: "one instance", instance: "tenant" },
+  { scope: "every instance", instance: CROSS_INSTANCE },
+];
+
+const WRITTEN = "written";
+
+interface WriteCase {
+  verb: string;
+  write: (rows: Records) => Promise<number>;
+  written: (id: string) => string[];
+}
+
+const WRITES: WriteCase[] = [
+  {
+    verb: "delete",
+    write: (rows) => rows.delete().run(),
+    written: () => [],
+  },
+  {
+    verb: "update",
+    write: (rows) => rows.update({ value: WRITTEN }).run(),
+    written: (id) => [`${id} old ${WRITTEN}`],
+  },
+  {
+    verb: "update by a computed document",
+    write: (rows) => rows.update((row) => row.merge({ value: WRITTEN })).run(),
+    written: (id) => [`${id} old ${WRITTEN}`],
+  },
+];
+
+describe("a write that waits for a row another transaction changes", () => {
   const seeded = [
     { _id: "a", revision: "old", value: "1" },
     { _id: "b", revision: "old", value: "2" },
@@ -148,24 +179,43 @@ describe("a delete that waits for a row another transaction changes", () => {
     return rows.map((row) => `${row._id} ${row.revision} ${row.value}`);
   }
 
-  for (const [scope, instance] of Object.entries(SCOPES)) {
-    for (const { name, select, unselected } of SELECTIONS) {
-      const selected = seeded.length - unselected.length;
-      const Delete = () =>
-        select(schema.instance(instance).table("records")).delete().run();
+  const CASES = WRITES.flatMap((write) =>
+    SCOPES.flatMap((scope) =>
+      SELECTIONS.map((selection) => ({ ...write, ...scope, ...selection })),
+    ),
+  );
+  for (const each of CASES) {
+    const { write, written, select, unselected, instance } = each;
+    const title = `${each.verb} of ${each.name} in ${each.scope}`;
+    const Write = () =>
+      write(select(schema.instance(instance).table("records")));
+    const others = seeded
+      .filter(({ _id }) => _id !== "a" && !unselected.join().startsWith(_id))
+      .flatMap(({ _id }) => written(_id));
 
-      it(`keeps a row that left ${name} in ${scope}, and does not count it`, async () => {
-        const change = Compile(table.get("a").update({ revision: "next" }));
-        expect(await Overtake(change, Delete)).to.equal(selected - 1);
-        expect(await Left()).to.deep.equal(["a next 1", ...unselected]);
-      });
+    it(`leaves a row that left the selection: ${title}`, async () => {
+      const change = Compile(table.get("a").update({ revision: "next" }));
+      expect(await Overtake(change, Write)).to.equal(
+        seeded.length - unselected.length - 1,
+      );
+      expect(await Left()).to.deep.equal([
+        "a next 1",
+        ...others,
+        ...unselected,
+      ]);
+    });
 
-      it(`removes a row that changed and still meets ${name} in ${scope}`, async () => {
-        const change = Compile(table.get("a").update({ value: "0" }));
-        expect(await Overtake(change, Delete)).to.equal(selected);
-        expect(await Left()).to.deep.equal(unselected);
-      });
-    }
+    it(`writes a row that changed and is still selected: ${title}`, async () => {
+      const change = Compile(table.get("a").update({ value: "0" }));
+      expect(await Overtake(change, Write)).to.equal(
+        seeded.length - unselected.length,
+      );
+      expect(await Left()).to.deep.equal([
+        ...written("a"),
+        ...others,
+        ...unselected,
+      ]);
+    });
   }
 });
 

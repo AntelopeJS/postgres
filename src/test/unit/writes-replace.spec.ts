@@ -3,14 +3,13 @@ import { expect } from "chai";
 import {
   AssertedIdentity,
   CrossInstanceRoot,
-  EVERY_ROW,
+  EVERY_ROW_CONDITIONS,
   expectBalancedLedger,
-  IdentityPredicate,
   NOTES_TABLE,
   NotesRoot,
   Root,
   CallerRoot,
-  SELECTED_ROW,
+  SELECTED_ROW_CONDITIONS,
   WrittenSql as Sql,
   TABLE,
   UnchangedRows,
@@ -19,8 +18,8 @@ import {
   type Written,
 } from "./pipeline-fixture";
 
-const UPDATE = `UPDATE ${TABLE} AS "w0" SET`;
-const EXISTING_EXTRA = `COALESCE("w0"."_extra", '{}'::jsonb)`;
+const UPDATE = `UPDATE ${TABLE} AS "t0" SET`;
+const EXISTING_EXTRA = `COALESCE("t0"."_extra", '{}'::jsonb)`;
 const EMPTY_EXTRA = `"_extra" = '{}'::jsonb`;
 
 /** Every declared column of the people table, stated the way a silent payload states it. */
@@ -39,12 +38,12 @@ const NICKNAME = "z";
  */
 function Replaces(
   assignments: string,
-  rendered = SELECTED_ROW,
+  selected = SELECTED_ROW_CONDITIONS,
   asserted?: string,
 ): string {
   const narrowed = asserted ? ` AND ${asserted}` : "";
   return (
-    `${UPDATE} ${assignments} WHERE ${IdentityPredicate(rendered)}` +
+    `${UPDATE} ${assignments} WHERE ${selected}` +
     `${narrowed} AND ${UnchangedRows(assignments)}`
   );
 }
@@ -91,7 +90,7 @@ describe("the replace statement", () => {
   it("names a declared field by its column rather than by its field name", () => {
     const written = Write(NotesRoot().replace({ summary: "s" }));
     expect(Sql(written)).to.contain(
-      `UPDATE ${NOTES_TABLE} AS "w0" SET "summ" = ($2::text), ${EMPTY_EXTRA} WHERE`,
+      `UPDATE ${NOTES_TABLE} AS "t0" SET "summ" = ($2::text), ${EMPTY_EXTRA} WHERE`,
     );
     expect(Sql(written)).to.not.contain("summary");
   });
@@ -102,7 +101,7 @@ describe("the replace statement", () => {
       Replaces(
         `"name" = ($2::text), "age" = NULL, "isActive" = NULL,` +
           ` "joined" = NULL, "meta" = NULL, ${EMPTY_EXTRA}`,
-        EVERY_ROW,
+        EVERY_ROW_CONDITIONS,
       ),
     );
   });
@@ -119,7 +118,7 @@ describe("the replace statement's asserted identity", () => {
       Replaces(
         `"name" = ($4::text), "age" = NULL, "isActive" = NULL,` +
           ` "joined" = NULL, "meta" = NULL, ${EMPTY_EXTRA}`,
-        SELECTED_ROW,
+        SELECTED_ROW_CONDITIONS,
         AssertedIdentity("$3"),
       ),
     );
@@ -130,7 +129,7 @@ describe("the replace statement's asserted identity", () => {
     expect(Sql(Replace({ _id: KEY }))).to.equal(
       Replaces(
         `${SILENT_COLUMNS}, ${EMPTY_EXTRA}`,
-        SELECTED_ROW,
+        SELECTED_ROW_CONDITIONS,
         AssertedIdentity("$3"),
       ),
     );

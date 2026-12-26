@@ -19,10 +19,10 @@ import {
   type Written,
 } from "./pipeline-fixture";
 
-const INTO = `INSERT INTO ${TABLE} AS "w0"`;
+const INTO = `INSERT INTO ${TABLE} AS "t0"`;
 const CONFLICT = 'ON CONFLICT ("_instance", "_id") DO UPDATE SET';
 const MERGED_EXTRA =
-  '"_extra" = (COALESCE("w0"."_extra", \'{}\'::jsonb) || EXCLUDED."_extra")';
+  '"_extra" = (COALESCE("t0"."_extra", \'{}\'::jsonb) || EXCLUDED."_extra")';
 const EMPTY_EXTRA = "'{}'::jsonb";
 const INSTANCE = "($1::text)";
 const UUID_PATTERN =
@@ -112,7 +112,7 @@ describe("the insert statement", () => {
   it("names a declared field by its column rather than by its field name", () => {
     const written = Write(NotesRoot().insert({ summary: "s" }));
     expect(Sql(written)).to.equal(
-      `INSERT INTO ${NOTES_TABLE} AS "w0" ("_id", "_instance", "summ", "_extra")` +
+      `INSERT INTO ${NOTES_TABLE} AS "t0" ("_id", "_instance", "summ", "_extra")` +
         ` VALUES (($2::text), ($1::text), ($3::text), ${EMPTY_EXTRA})`,
     );
     expect(Sql(written)).to.not.contain("summary");

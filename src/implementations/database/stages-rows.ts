@@ -27,7 +27,7 @@ import {
   SINGLE_ROW,
   WHERE_BLOCKERS,
 } from "./render";
-import { IsString } from "./guards";
+import { IsNumber, IsString } from "./guards";
 import { ClassifyMember } from "./member";
 
 /**
@@ -123,8 +123,12 @@ const OrderByStage: PipelineStage = (relation, stage, context) => {
 const SliceStage: PipelineStage = (relation, stage, context) => {
   const prepared = Prepare(relation, BOUND_BLOCKERS, context);
   prepared.offset = Bound(stage, FIRST_OPERAND, context);
-  if (stage.args[SECOND_OPERAND] !== undefined) {
+  const count: unknown = stage.args[SECOND_OPERAND];
+  if (count !== undefined) {
     prepared.limit = Bound(stage, SECOND_OPERAND, context);
+  }
+  if (IsNumber(count)) {
+    prepared.atMost = count;
   }
   return prepared;
 };

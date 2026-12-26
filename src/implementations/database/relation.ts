@@ -115,6 +115,8 @@ export interface Relation {
   groupBy: Compiled[];
   orderBy: OrderTerm[];
   limit?: string;
+  /** The most rows the relation answers, where the query states it as a number. */
+  atMost?: number;
   offset?: string;
   distinct: boolean;
   single: boolean;
