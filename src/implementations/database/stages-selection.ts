@@ -37,6 +37,13 @@ const BELOW = "<";
 const SINGLE_FIELD = 1;
 const CONTAINS = "@>";
 
+/**
+ * The most keys a `getAll` has PostgreSQL decode once each. Decoded per row, a few composite keys
+ * take seconds where stale statistics make it scan. Each part decoded once is a subquery of its own,
+ * whose planning outweighs the decoding past about this many keys.
+ */
+const MOST_KEYS_DECODED_ONCE = 1000;
+
 /** A key as a selection stage records it: an expression, one index value, or a compound tuple. */
 type RecordedKey = StagedObject | IndexBound;
 
@@ -50,6 +57,7 @@ interface KeySelection {
   indexId: string | undefined;
   stage: QueryStage;
   context: DecodingContext;
+  decodeOnce?: boolean;
 }
 
 /**
@@ -123,7 +131,9 @@ function KeyValue(
     index,
   );
   const stored = StoredAs(value, column.type);
-  return column.native ? column.native.bind(stored.sql, operator) : stored.sql;
+  return column.native
+    ? column.native.bind(stored.sql, operator, selection.decodeOnce)
+    : stored.sql;
 }
 
 /** An array at the top level is always a list of keys, which is what the varargs form means. */
@@ -244,6 +254,7 @@ const GetAllStage: PipelineStage = (relation, stage, context) => {
   );
   const selection = Selected(relation, stage, context, IndexOption(stage));
   const keys = KeyList(stage.args[FIRST_OPERAND]);
+  selection.decodeOnce = keys.length <= MOST_KEYS_DECODED_ONCE;
   selection.relation.where.push(`(${KeySet(selection, keys)})`);
   return selection.relation;
 };
