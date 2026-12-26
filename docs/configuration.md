@@ -29,7 +29,7 @@ Every value above is the module's own default. `pool` is the exception. It defau
 
 The module uses the `pg` driver and leaves pooling to `pg.Pool`:
 
-- The module passes `url` as `connectionString` and merges everything in `pool` over it.
+- The module passes `url` as `connectionString` and merges everything in `pool` over it. The connection that listens for change-feed notifications, which stays outside the pool, is opened with the same options.
 - The `ssl` setting `pg` ends up with, from `url` or from `pool` merged over it, must be one `pg` can use: `ssl=true`, `1`, `0`, empty or `no-verify`, or an `sslmode`, in the URL, and `true`, `false` or an object of TLS options in `pool.ssl`. Anything else, such as `ssl=false`, `pool.ssl: "false"` or `pool.ssl: 1`, fails construct with an error that names it, text in quotes, and where it comes from (`config.url`, `config.pool.connectionString` or `config.pool.ssl`), because `pg` would otherwise end the process when the server accepts TLS. For no TLS write `ssl=0` or `sslmode=disable`.
 - A cursor holds a pooled connection for as long as it is open, so `pool.max` is also the number of cursors that can be iterated at once. Past that, a read waits for one to finish or to be reclaimed. With the `pg` default `connectionTimeoutMillis: 0`, it waits without a deadline. Set `pool.max` above your expected concurrent iterations. Set `connectionTimeoutMillis` if a read should fail rather than block.
 - `construct` opens the pool and checks one connection, so a bad configuration fails at startup, not on the first query. An external instance where the catalog answers is the exception. See [A connection that fails at startup](./external-mode.md#a-connection-that-fails-at-startup).

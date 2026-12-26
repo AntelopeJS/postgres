@@ -36,10 +36,27 @@ Connect(JSON.parse(process.argv[2])).then(
 
 const CONNECTION_MODULE = path.join(__dirname, "..", "..", "connection.js");
 
-/** A server that says yes to every SSLRequest, and counts who connected. */
+/** Opens the change-feed listener alone, as {@link CONNECT_SCRIPT} opens the pool. */
+const LISTEN_SCRIPT = `
+require(process.argv[1]).SetOptions(JSON.parse(process.argv[2]));
+require(process.argv[3]).EnsureListening().then(() => process.exit());
+`;
+
+const CONFIG_MODULE = path.join(__dirname, "..", "..", "config.js");
+
+const LISTENER_MODULE = path.join(
+  __dirname,
+  "../../implementations/database/listener.js",
+);
+
+/** PostgreSQL's SSLRequest: length 8, then the request code 80877103. */
+const SSL_REQUEST = Buffer.from([0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f]);
+
+/** A server that gives every SSLRequest one answer, and keeps what each connection sent first. */
 interface TlsServer {
   port: number;
   connections: () => number;
+  firstRequests: () => Buffer[];
   close: () => Promise<void>;
 }
 
@@ -49,13 +66,16 @@ function IsTcpAddress(
   return address !== null && typeof address !== "string";
 }
 
-async function StartTlsServer(): Promise<TlsServer> {
+/** Starts a {@link TlsServer} that answers yes, `S`, or no, `N`. */
+async function StartTlsServer(answer: "S" | "N" = "S"): Promise<TlsServer> {
   const sockets = new Set<Socket>();
+  const firstRequests: Buffer[] = [];
   let connections = 0;
   const server = createServer((socket) => {
     connections += 1;
     sockets.add(socket);
-    socket.on("data", () => socket.write("S"));
+    socket.once("data", (request) => firstRequests.push(request));
+    socket.on("data", () => socket.write(answer));
     socket.on("error", () => undefined);
     socket.on("close", () => sockets.delete(socket));
   });
@@ -67,6 +87,7 @@ async function StartTlsServer(): Promise<TlsServer> {
   return {
     port: address.port,
     connections: () => connections,
+    firstRequests: () => firstRequests,
     close: async () => {
       for (const socket of sockets) {
         socket.destroy();
@@ -81,11 +102,11 @@ interface Ending {
   output: string;
 }
 
-function ConnectElsewhere(optionsJson: string): Promise<Ending> {
+function RunElsewhere(...script: string[]): Promise<Ending> {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      ["-e", CONNECT_SCRIPT, CONNECTION_MODULE, optionsJson],
+      ["-e", ...script],
       { timeout: 10_000 },
       (error, stdout, stderr) => {
         resolve({ exited: error !== null, output: `${stdout}${stderr}` });
@@ -131,7 +152,11 @@ describe("a config.url with an ssl value pg cannot use", function () {
     const server = await StartTlsServer();
     try {
       for (const [source, optionsJson] of UnusableConfigs(server.port)) {
-        const ending = await ConnectElsewhere(optionsJson);
+        const ending = await RunElsewhere(
+          CONNECT_SCRIPT,
+          CONNECTION_MODULE,
+          optionsJson,
+        );
         expect(ending.exited, ending.output).to.equal(false);
         expect(ending.output).to.contain(`refused: ${source}, `);
       }
@@ -185,6 +210,36 @@ describe("a config.url with an ssl value pg cannot use", function () {
   for (const query of USABLE) {
     it(`is accepted for ${query}`, () => {
       expect(Configured({ url: `${BASE}?${query}` })).to.contain(query);
+    });
+  }
+});
+
+describe("the change-feed listener of a config whose pool asks for TLS", function () {
+  this.timeout(30_000);
+
+  const configs: [string, (url: string) => Options][] = [
+    ["pool.ssl beside url", (url) => ({ url, pool: { ssl: true } })],
+    [
+      "pool.ssl beside pool.connectionString",
+      (url) => ({ url: BASE, pool: { connectionString: url, ssl: true } }),
+    ],
+  ];
+  for (const [name, options] of configs) {
+    it(`asks for TLS before anything else with ${name}`, async () => {
+      const server = await StartTlsServer("N");
+      try {
+        await RunElsewhere(
+          LISTEN_SCRIPT,
+          CONFIG_MODULE,
+          JSON.stringify(
+            options(`postgres://reader:secret@127.0.0.1:${server.port}/erp`),
+          ),
+          LISTENER_MODULE,
+        );
+        expect(server.firstRequests()).to.deep.equal([SSL_REQUEST]);
+      } finally {
+        await server.close();
+      }
     });
   }
 });

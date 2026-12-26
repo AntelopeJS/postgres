@@ -10,6 +10,7 @@ import {
 import { Logger } from "./logger";
 import {
   ClearOptions,
+  ConnectionConfig,
   GetOptions,
   IsCatalogEnabled,
   IsExternal,
@@ -149,12 +150,7 @@ export async function Connect(options?: Options) {
   await Disconnect();
   const resolved = SetOptions(options);
   const created = GuardPool(
-    new Pool({
-      connectionString: resolved.url,
-      statement_timeout: resolved.statementTimeoutMs,
-      ...resolved.pool,
-      onConnect: PinSession,
-    }),
+    new Pool({ ...ConnectionConfig(), onConnect: PinSession }),
   );
   try {
     const client = await created.connect();
