@@ -236,7 +236,19 @@ export function Nested(relation: Relation, context: DecodingContext): Relation {
   wrapped.single = relation.single;
   wrapped.atMost = relation.atMost;
   wrapped.absent = relation.absent;
+  wrapped.within = relation;
   return wrapped;
+}
+
+/** The relation over the row that the statement writes alone, in place of its table and its bounds. */
+export function RenderOverWrittenRow(relation: Relation): string {
+  const { within, alias } = relation;
+  const clauses = [
+    SelectClause(relation, SelectList(relation)),
+    within && `FROM ${FromItem(`(${RenderOverWrittenRow(within)})`, alias)}`,
+    WhereClause(relation),
+  ];
+  return clauses.filter((clause) => clause !== undefined).join(" ");
 }
 
 function MemberColumn(index: number): string {
