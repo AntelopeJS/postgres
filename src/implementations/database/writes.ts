@@ -56,6 +56,11 @@ export const WRITE_STAGES = {
 
 const WRITE_SPECS = new Map<string, WriteSpec>(Object.entries(WRITE_STAGES));
 
+export function EndsInWrite(stages: QueryStage[]): boolean {
+  const last = stages.at(-1);
+  return last !== undefined && WRITE_SPECS.has(last.stage);
+}
+
 function RefuseWrites(stages: QueryStage[]): void {
   for (const stage of stages) {
     assert(

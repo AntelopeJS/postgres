@@ -81,7 +81,7 @@ A document that is missing, `null` or not an object changes nothing. The MongoDB
 
 `filter(...).delete()`, `filter(...).update(...)` and `filter(...).replace(...)` put the instance and the conditions of the selection in the `WHERE` clause of the target row. The same writes after `getAll(...)` and `between(...)` do too. When another transaction changes a selected row first, the write waits for that transaction, then PostgreSQL checks the conditions again. The write leaves a row that no longer meets them as the other transaction left it, and the count leaves it out.
 
-With `slice`, the write picks its rows before it waits. It leaves a picked row that no longer meets the conditions, and no other row takes its place. The order is not checked again. On a table that this module manages, the conditions of a query that filters after a `slice` are not checked again either, so such a write can reach a row that has left the selection. In [external mode](external-mode.md), they are checked again.
+With `slice`, the write picks its rows before it waits. It leaves a picked row that no longer meets the conditions before or after the `slice`, and no other row takes its place. The order is not checked again.
 
 A write after a `slice` that can select more than 100 rows, or that names no count, runs as two statements on a table that this module manages. The first statement reads the keys of the rows into the memory of the process, and the second writes those rows. To write millions of rows, select them with conditions alone, or call the write once per batch.
 

@@ -124,6 +124,26 @@ const SELECTIONS: SelectionCase[] = [
     select: (rows) => Old(rows).orderBy("value", "desc").slice(1),
     unselected: ["c old 3"],
   },
+  {
+    name: "a filter after a small limit",
+    select: (rows) => Old(rows.orderBy("_id").slice(0, 2)),
+    unselected: ["c old 3"],
+  },
+  {
+    name: "a filter after a limit of over 100 rows",
+    select: (rows) => Old(rows.orderBy("_id").slice(0, 150)),
+    unselected: [],
+  },
+  {
+    name: "a filter after an offset",
+    select: (rows) => Old(rows.orderBy("_id", "desc").slice(1)),
+    unselected: ["c old 3"],
+  },
+  {
+    name: "a filter before two limits",
+    select: (rows) => Old(rows).orderBy("_id").slice(0, 3).slice(0, 2),
+    unselected: ["c old 3"],
+  },
 ];
 
 interface ScopeCase {
@@ -131,8 +151,9 @@ interface ScopeCase {
   instance: InstanceId;
 }
 
+const ONE_INSTANCE: ScopeCase = { scope: "one instance", instance: "tenant" };
 const SCOPES: ScopeCase[] = [
-  { scope: "one instance", instance: "tenant" },
+  ONE_INSTANCE,
   { scope: "every instance", instance: CROSS_INSTANCE },
 ];
 
@@ -140,6 +161,7 @@ const WRITTEN = "written";
 
 interface WriteCase {
   verb: string;
+  scopes: ScopeCase[];
   write: (rows: Records) => Promise<number>;
   written: (id: string) => string[];
 }
@@ -147,17 +169,26 @@ interface WriteCase {
 const WRITES: WriteCase[] = [
   {
     verb: "delete",
+    scopes: SCOPES,
     write: (rows) => rows.delete().run(),
     written: () => [],
   },
   {
     verb: "update",
+    scopes: SCOPES,
     write: (rows) => rows.update({ value: WRITTEN }).run(),
     written: (id) => [`${id} old ${WRITTEN}`],
   },
   {
     verb: "update by a computed document",
+    scopes: SCOPES,
     write: (rows) => rows.update((row) => row.merge({ value: WRITTEN })).run(),
+    written: (id) => [`${id} old ${WRITTEN}`],
+  },
+  {
+    verb: "replace",
+    scopes: [ONE_INSTANCE],
+    write: (rows) => rows.replace({ revision: "old", value: WRITTEN }).run(),
     written: (id) => [`${id} old ${WRITTEN}`],
   },
 ];
@@ -180,7 +211,7 @@ describe("a write that waits for a row another transaction changes", () => {
   }
 
   const CASES = WRITES.flatMap((write) =>
-    SCOPES.flatMap((scope) =>
+    write.scopes.flatMap((scope) =>
       SELECTIONS.map((selection) => ({ ...write, ...scope, ...selection })),
     ),
   );

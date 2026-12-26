@@ -485,25 +485,8 @@ export function WrittenSql(written: Written): string {
   return written.statement.sql;
 }
 
-/** The alias the identity target's wrap claims when the pipeline spent none before it. */
-const WRAP_ALIAS = "t1";
-
-export function IdentityPredicate(
-  rendered: string,
-  alias = WRAP_ALIAS,
-): string {
-  const key = `"${alias}"."_instance", "${alias}"."_id"`;
-  return (
-    `("${ROOT_ALIAS}"."_instance", "${ROOT_ALIAS}"."_id") IN` +
-    ` (SELECT ${key} FROM (${rendered}) AS "${alias}")`
-  );
-}
-
 /**
  * The predicate a payload's own `_id` compiles to, given the parameter it bound.
- *
- * Transcribed here for {@link IdentityPredicate}'s reason: `update` and `replace` reach it through
- * the same statement builder, so a second copy would let a change stay green in one of them.
  */
 export function AssertedIdentity(param: string): string {
   return `("${ROOT_ALIAS}"."_id" = (${param}::text))`;

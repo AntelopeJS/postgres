@@ -9,9 +9,7 @@ import {
   CrossInstanceRoot,
   expectBalancedLedger,
   FROM_TABLE,
-  IdentityPredicate,
   Occurrences,
-  PeopleColumns,
   ROOT_ALIAS,
   ROW_COLUMNS,
   Root,
@@ -26,10 +24,7 @@ const DELETE_STAGE = "delete";
 const KEY = "k";
 const NAME = "a";
 
-const WRAP_ALIAS = "t1";
-const NESTED_ALIAS = "t2";
-const KEY_ARITY = 2;
-const NESTING_LEVELS = 3;
+const NESTING_LEVELS = 2;
 
 const SLICE_OFFSET = 2;
 const SLICE_COUNT = 5;
@@ -45,25 +40,14 @@ const SORTED_COUNT_PARAM = 3;
 
 const INT4_MAX = 2147483647;
 
-/**
- * The whole statement, given the one rendering of the relation its identity target wraps.
- *
- * The wrap's alias is a parameter because it is whatever the alias counter had left after the
- * pipeline ran — a relation the pipeline itself wrapped has already spent one.
- */
-function Deletes(rendered: string, alias?: string): string {
-  return `${DELETE_FROM} WHERE ${IdentityPredicate(rendered, alias)}`;
-}
-
 function DeletesWhere(conditions: string): string {
   return `${DELETE_FROM} WHERE ${conditions}`;
 }
 
-function DeletesBounded(rendered: string, conditions: string): string {
+function DeletesBounded(selected: string, conditions: string): string {
   const key = `"${ROOT_ALIAS}"."_instance", "${ROOT_ALIAS}"."_id"`;
-  const wrapped = `"${WRAP_ALIAS}"."_instance", "${WRAP_ALIAS}"."_id"`;
   return DeletesWhere(
-    `(${key}) IN (SELECT ${wrapped} FROM (${rendered}) AS "${WRAP_ALIAS}")` +
+    `(${key}) IN (SELECT ${key} ${selected})` +
       ` AND (CASE WHEN ${conditions} THEN TRUE END)`,
   );
 }
@@ -81,7 +65,7 @@ const ONE_INSTANCE = `("${ROOT_ALIAS}"."_instance" = ($1::text))`;
 const ADULTS = `${ONE_INSTANCE} AND (("${ROOT_ALIAS}"."age" >= ($2::double precision)))`;
 
 const SLICED =
-  `SELECT ${ROW_COLUMNS} ${FROM_TABLE} WHERE ${ADULTS}` +
+  `${FROM_TABLE} WHERE ${ADULTS}` +
   ` LIMIT ${Bound(SLICE_COUNT_PARAM)} OFFSET ${Bound(SLICE_OFFSET_PARAM)}`;
 
 function Sliced(): Written {
@@ -145,7 +129,7 @@ describe("the delete statement", () => {
     );
     expect(Sql(written)).to.equal(
       DeletesBounded(
-        `SELECT ${ROW_COLUMNS} ${FROM_TABLE} WHERE ${ONE_INSTANCE}` +
+        `${FROM_TABLE} WHERE ${ONE_INSTANCE}` +
           ` ORDER BY "${ROOT_ALIAS}"."age" DESC` +
           ` LIMIT ${Bound(SORTED_COUNT_PARAM)} OFFSET ${Bound(SORTED_OFFSET_PARAM)}`,
         ONE_INSTANCE,
@@ -153,17 +137,13 @@ describe("the delete statement", () => {
     );
   });
 
-  it("projects two columns out of a wrapped relation that renders eight", () => {
-    const written = Wrapped();
-    expect(Sql(written)).to.equal(
-      Deletes(
-        `SELECT ${PeopleColumns(WRAP_ALIAS)} FROM (${SLICED}) AS "${WRAP_ALIAS}"` +
-          ` WHERE (("${WRAP_ALIAS}"."name" = ($${NAME_PARAM}::text)))`,
-        NESTED_ALIAS,
+  it("keeps the filters on both sides of a slice on the row it deletes", () => {
+    const named = `(("${ROOT_ALIAS}"."name" = ($${NAME_PARAM}::text)))`;
+    expect(Sql(Wrapped())).to.equal(
+      DeletesBounded(
+        `FROM (SELECT ${ROW_COLUMNS} ${SLICED}) AS "${ROOT_ALIAS}" WHERE ${named}`,
+        `${ADULTS} AND ${named}`,
       ),
-    );
-    expect(Occurrences(Sql(written), `"${NESTED_ALIAS}"."`)).to.equal(
-      KEY_ARITY,
     );
   });
 

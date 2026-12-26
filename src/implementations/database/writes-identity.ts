@@ -79,14 +79,8 @@ function KeyTuple(alias: string): string {
   ).join(", ");
 }
 
-/**
- * The `WHERE` predicate addressing exactly the rows the read pipeline found, by their identity.
- * Wrapped so the arities agree, and keyed off `PRIMARY_KEY_COLUMNS` since the comparison is positional.
- */
-function IdentityTarget(target: WriteTarget, context: DecodingContext): string {
-  const source = context.nextAlias();
-  const wrapped = `(${Render(target.relation)}) AS ${QuoteIdentifier(source)}`;
-  return `(${KeyTuple(WRITE_ALIAS)}) IN (SELECT ${KeyTuple(source)} FROM ${wrapped})`;
+function IdentityTarget({ relation }: WriteTarget): string {
+  return `(${KeyTuple(WRITE_ALIAS)}) IN (${Render(relation, KeyTuple(relation.alias))})`;
 }
 
 function LengthPrefixedKey(alias: string): string {
@@ -95,13 +89,15 @@ function LengthPrefixedKey(alias: string): string {
 }
 
 function PickedFirst(
-  target: WriteTarget,
+  { relation }: WriteTarget,
   context: DecodingContext,
 ): TargetedRows {
-  const source = context.nextAlias();
-  const selected = Render(target.relation);
+  const { alias } = relation;
   const picks: RowPicks = {
-    sql: `SELECT ${KeyTuple(source)}, ${LengthPrefixedKey(source)} AS "key" FROM (${selected}) AS ${QuoteIdentifier(source)}`,
+    sql: Render(
+      relation,
+      `${KeyTuple(alias)}, ${LengthPrefixedKey(alias)} AS "key"`,
+    ),
     params: context.params.all(),
     instances: [],
     ids: [],
@@ -109,7 +105,7 @@ function PickedFirst(
   };
   const OneOf = (value: string, list: string[]) =>
     `(${value} = ANY (${context.params.add(list)}::text[]))`;
-  const namesEveryParameter = `(TRUE OR EXISTS (${selected}))`;
+  const namesEveryParameter = `(TRUE OR EXISTS (${Render(relation)}))`;
   return {
     conditions: [
       OneOf(QualifiedColumn(WRITE_ALIAS, INSTANCE_COLUMN), picks.instances),
@@ -134,7 +130,7 @@ function TargetRows(
       relation.atMost <= MAX_ONE_STATEMENT_ROWS);
   return RowsOf(TableReference(origin.schemaId, origin.tableId), relation, () =>
     fitsOneStatement
-      ? { conditions: [IdentityTarget(target, context)] }
+      ? { conditions: [IdentityTarget(target)] }
       : PickedFirst(target, context),
   );
 }
