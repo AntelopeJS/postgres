@@ -118,6 +118,16 @@ const SALES_DEFINITION: SchemaDefinition = {
     },
     indexes: {},
   },
+  w_slots: {
+    fields: {
+      _id: "string",
+      room: "string",
+      starts: "date",
+      seat: "number",
+      label: "string",
+    },
+    indexes: {},
+  },
 };
 
 type SalesScalar = string | number | boolean | Date | null;

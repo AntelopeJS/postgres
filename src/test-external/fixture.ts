@@ -120,6 +120,10 @@ export const FIXTURE: readonly string[] = [
   `CREATE TABLE sales.w_lines (
     order_id int NOT NULL, line_no int NOT NULL, qty int, PRIMARY KEY (order_id, line_no)
   )`,
+  `CREATE TABLE sales.w_slots (
+    room char(4) NOT NULL, starts timestamptz NOT NULL, seat int NOT NULL, label text,
+    UNIQUE (room, starts, seat)
+  )`,
   "COMMENT ON TABLE sales.accounts IS 'Customer accounts'",
   "COMMENT ON COLUMN sales.accounts.name IS 'Display name'",
   "CREATE TABLE sales.people (id int PRIMARY KEY, name text, ssn text)",
@@ -178,6 +182,7 @@ const WRITABLE_TABLES: readonly string[] = [
   "sales.w_lines",
   "sales.w_events",
   "sales.w_big",
+  "sales.w_slots",
 ];
 
 /** What a client grants the account the DMS writes with: rows of the writable tables, and their sequences. */
