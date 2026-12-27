@@ -142,6 +142,7 @@ describe("the change log's reaper", () => {
   it("gives a retention window two passes, and never a zero interval", () => {
     expect(ReapInterval(300_000)).to.equal(150_000);
     expect(ReapInterval(1)).to.equal(1);
+    expect(ReapInterval(90 * 86_400_000)).to.equal(2_147_483_647);
   });
 });
 

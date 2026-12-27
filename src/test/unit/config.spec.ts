@@ -47,6 +47,17 @@ describe("SetOptions", () => {
     });
   }
 
+  for (const option of [
+    "cursorIdleTimeoutMs",
+    "changePollIntervalMs",
+  ] as const) {
+    it(`keeps ${option} to what a timer can wait, as a longer one fires at once`, () => {
+      WithOptions(Setting(option, Number.MAX_SAFE_INTEGER), () => {
+        expect(GetOptions()[option]).to.equal(2_147_483_647);
+      });
+    });
+  }
+
   it("leaves the configuration in place when it refuses", () => {
     WithOptions({ cursorBatchSize: 7 }, () => {
       expect(() => SetOptions({ cursorBatchSize: 0 })).to.throw();

@@ -63,7 +63,8 @@ export interface Options {
    */
   cursorBatchSize?: number;
   /**
-   * How long an untouched cursor is kept open before being reclaimed. Defaults to 60000.
+   * How long an untouched cursor is kept open before being reclaimed. Defaults to 60000, and is
+   * at most {@link LONGEST_TIMER_MS}.
    *
    * Validated like {@link Options.cursorBatchSize} so the cursor options refuse the same values,
    * though this one never reaches SQL.
@@ -86,7 +87,8 @@ export interface Options {
   /** Change events read from the log per round trip. Defaults to 256. */
   changeBatchSize?: number;
   /**
-   * How often a feed polls the log regardless of notifications. Defaults to 5000.
+   * How often a feed polls the log regardless of notifications. Defaults to 5000, and is at most
+   * {@link LONGEST_TIMER_MS}.
    *
    * This is the fallback rather than the primary wakeup — `NOTIFY` is what makes a feed prompt,
    * and this is what bounds the failure of a listener connection that dies without erroring.
@@ -137,6 +139,9 @@ const DEFAULT_CHANGE_POLL_INTERVAL_MS = 5_000;
 
 const SMALLEST_POSITIVE_INTEGER = 1;
 
+/** The longest delay a Node.js timer keeps, about 24.8 days: it runs a longer one after 1 ms. */
+export const LONGEST_TIMER_MS = 2 ** 31 - 1;
+
 const NOT_CONFIGURED =
   "PostgreSQL adapter is not configured: construct() has not run yet";
 
@@ -157,6 +162,18 @@ function PositiveSafeInteger(
     );
   }
   return supplied;
+}
+
+/** A supplied delay read as {@link PositiveSafeInteger} reads it, and kept to what a timer can wait. */
+function TimerDelay(
+  option: string,
+  supplied: number | undefined,
+  fallback: number,
+): number {
+  return Math.min(
+    PositiveSafeInteger(option, supplied, fallback),
+    LONGEST_TIMER_MS,
+  );
 }
 
 function ResolveMode(options?: Options): Mode {
@@ -284,7 +301,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
       options?.cursorBatchSize,
       DEFAULT_CURSOR_BATCH_SIZE,
     ),
-    cursorIdleTimeoutMs: PositiveSafeInteger(
+    cursorIdleTimeoutMs: TimerDelay(
       "cursorIdleTimeoutMs",
       options?.cursorIdleTimeoutMs,
       DEFAULT_CURSOR_IDLE_TIMEOUT_MS,
@@ -300,7 +317,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
       options?.changeBatchSize,
       DEFAULT_CHANGE_BATCH_SIZE,
     ),
-    changePollIntervalMs: PositiveSafeInteger(
+    changePollIntervalMs: TimerDelay(
       "changePollIntervalMs",
       options?.changePollIntervalMs,
       DEFAULT_CHANGE_POLL_INTERVAL_MS,

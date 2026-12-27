@@ -1,5 +1,5 @@
 import { Logger } from "../../logger";
-import { GetOptions } from "../../config";
+import { GetOptions, LONGEST_TIMER_MS } from "../../config";
 import type { ResultRow } from "./query";
 import { CHANGE_LOG_TABLE, REGISTRY_SCHEMA } from "./utils";
 import { AcquireClient, RegisterBeforeDisconnect } from "../../connection";
@@ -158,10 +158,8 @@ async function Tick(): Promise<void> {
 }
 
 export function ReapInterval(retentionMs: number): number {
-  return Math.max(
-    SHORTEST_INTERVAL_MS,
-    Math.floor(retentionMs / PASSES_PER_WINDOW),
-  );
+  const interval = Math.floor(retentionMs / PASSES_PER_WINDOW);
+  return Math.min(Math.max(SHORTEST_INTERVAL_MS, interval), LONGEST_TIMER_MS);
 }
 
 /**
