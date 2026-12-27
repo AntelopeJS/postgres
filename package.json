@@ -61,9 +61,9 @@
     "pg-connection-string": "^2.14.0"
   },
   "devDependencies": {
-    "@antelopejs/core": "~1.26.0",
+    "@antelopejs/core": "~1.27.0",
     "@antelopejs/interface-database-decorators": "~0.6.0",
-    "@antelopejs/tooling-configs": "~0.12.0",
+    "@antelopejs/tooling-configs": "~0.13.0",
     "@testcontainers/postgresql": "^12.0.4",
     "@types/chai": "^5.0.0",
     "@types/mocha": "^10.0.10",
