@@ -147,9 +147,9 @@ describe("Numeric", () => {
     );
   });
 
-  it("guards the text cast with a regex, since Number('abc') is not an error", () => {
+  it("guards the text cast, since Number('abc') is not an error", () => {
     expect(Numeric({ sql: "v", type: TEXT }).sql).to.equal(
-      `(CASE WHEN v ~ ${NUMERIC_TEXT_PATTERN} THEN ((v)::double precision) END)`,
+      `((CASE WHEN v ~ ${NUMERIC_TEXT_PATTERN} AND pg_input_is_valid(v, 'double precision') THEN v END)::double precision)`,
     );
   });
 

@@ -49,8 +49,9 @@ const NUMERIC_TEXT_PATTERN = `'^\\s*[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]
 /** The guarded reading a text value gets against a `number` column, which a cast would refuse. */
 function AsNumber(param: string): string {
   return (
-    `(CASE WHEN (${param}::text) ~ ${NUMERIC_TEXT_PATTERN}` +
-    ` THEN (((${param}::text))::double precision) END)`
+    `((CASE WHEN (${param}::text) ~ ${NUMERIC_TEXT_PATTERN}` +
+    ` AND pg_input_is_valid((${param}::text), 'double precision')` +
+    ` THEN (${param}::text) END)::double precision)`
   );
 }
 
@@ -119,8 +120,9 @@ describe("SplitPayload over declared fields", () => {
     );
     expect(Columns(applied)).to.deep.equal(["price"]);
     expect(Fragments(applied)).to.deep.equal([
-      `(CASE WHEN ${concatenated} ~ ${NUMERIC_TEXT_PATTERN}` +
-        ` THEN ((${concatenated})::double precision) END)`,
+      `((CASE WHEN ${concatenated} ~ ${NUMERIC_TEXT_PATTERN}` +
+        ` AND pg_input_is_valid(${concatenated}, 'double precision')` +
+        ` THEN ${concatenated} END)::double precision)`,
     ]);
     expect(applied.context.params.all()).to.deep.equal(["30", "00"]);
   });

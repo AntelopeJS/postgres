@@ -78,7 +78,7 @@ const NUMERIC_TEXT_PATTERN =
   "'^\\s*[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*$'";
 
 function AsNumericText(sql: string): string {
-  return `(CASE WHEN ${sql} ~ ${NUMERIC_TEXT_PATTERN} THEN ((${sql})::double precision) END)`;
+  return `((CASE WHEN ${sql} ~ ${NUMERIC_TEXT_PATTERN} AND pg_input_is_valid(${sql}, 'double precision') THEN ${sql} END)::double precision)`;
 }
 
 function Finite(sql: string): string {
