@@ -89,6 +89,7 @@ interface CompiledQuery {
 const MISSING_SCHEMA_ID = "Lifecycle query is missing its schema id";
 
 const WAIT_FOR_INDEXES = "waitForIndexes";
+const DELETE = "delete";
 
 /** What the driver's nullable `rowCount` means when it declines to count. */
 const NO_ROWS = 0;
@@ -208,7 +209,7 @@ async function RunWrite(
   }
   const external = target.origin.model.external;
   if (external) {
-    return RunExternalWrite(statement, external, context);
+    return RunExternalWrite(statement, external, stage, context);
   }
   await WaitForUniqueIndexes(target.origin.schemaId);
   try {
@@ -283,6 +284,7 @@ async function Validate(
 async function RunExternalWrite(
   statement: WriteStatement,
   external: ExternalRelation,
+  stage: QueryStage,
   context: DecodingContext,
 ): Promise<WriteAnswer> {
   await Validate(statement.validation);
@@ -293,7 +295,9 @@ async function RunExternalWrite(
     }
     return result.rowCount ?? NO_ROWS;
   } catch (err) {
-    throw IsDatabaseError(err) ? ExternalWriteFailure(err, external) : err;
+    throw IsDatabaseError(err)
+      ? ExternalWriteFailure(err, external, stage.stage === DELETE)
+      : err;
   }
 }
 

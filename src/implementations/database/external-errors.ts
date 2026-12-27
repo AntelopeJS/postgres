@@ -79,7 +79,27 @@ export function IsDatabaseError(value: unknown): value is DatabaseError {
   );
 }
 
-type Mapping = (error: DatabaseError, relation: string) => ExternalWriteError;
+type Mapping = (
+  error: DatabaseError,
+  relation: string,
+  isDelete: boolean,
+) => ExternalWriteError;
+
+const STILL_REFERENCED = "is still referenced";
+const NOT_PRESENT = "is not present";
+
+/**
+ * Whether a foreign key refused to let a referenced row go, rather than to take a missing reference.
+ * The server translates `detail` under `lc_messages`, so without either English sentence a delete is
+ * taken for the first, which is what a delete breaks.
+ */
+function IsStillReferenced(error: DatabaseError, isDelete: boolean): boolean {
+  const detail = error.detail ?? "";
+  return (
+    detail.includes(STILL_REFERENCED) ||
+    (isDelete && !detail.includes(NOT_PRESENT))
+  );
+}
 
 function Detail(error: DatabaseError): string {
   return error.detail ? `: ${error.detail}` : "";
@@ -113,8 +133,8 @@ const MAPPINGS = new Map<string, Mapping>([
   ],
   [
     "23503",
-    (error, relation) => {
-      const referenced = (error.detail ?? "").includes("is still referenced");
+    (error, relation, isDelete) => {
+      const referenced = IsStillReferenced(error, isDelete);
       return new ExternalWriteError(
         referenced
           ? `The row of ${relation} is still referenced through "${error.constraint}"${Detail(error)}`
@@ -150,12 +170,17 @@ const MAPPINGS = new Map<string, Mapping>([
 export function ExternalWriteFailure(
   error: DatabaseError,
   external: ExternalRelation,
+  isDelete: boolean,
 ): DatabaseError | ExternalWriteError {
   const mapping = error.code ? MAPPINGS.get(error.code) : undefined;
   if (!mapping) {
     return error;
   }
-  return mapping(error, QualifiedName(external.schema, external.table));
+  return mapping(
+    error,
+    QualifiedName(external.schema, external.table),
+    isDelete,
+  );
 }
 
 /** The write a validation refused before it ran, naming every field that failed. */
