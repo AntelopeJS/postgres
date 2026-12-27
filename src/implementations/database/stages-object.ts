@@ -31,6 +31,8 @@ import {
   type StageMap,
 } from "./stage";
 
+export const MERGE_STAGE = "obj_merge";
+
 const KEY_COLUMN = "key";
 const MERGED_COLUMN = "merged";
 const KEYS_FUNCTION = "jsonb_object_keys";
@@ -157,7 +159,7 @@ const HasStage = LiftRaw((value, stage) => {
  */
 export const OBJECT_STAGES: StageMap = {
   obj_index: ObjIndexStage,
-  obj_merge: MergeStage,
+  [MERGE_STAGE]: MergeStage,
   obj_keys: WalkStage(KEY_WALK),
   obj_values: WalkStage(VALUE_WALK),
   obj_has: HasStage,

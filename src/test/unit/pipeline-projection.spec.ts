@@ -241,10 +241,7 @@ describe("the pluck stage", () => {
 describe("the without stage", () => {
   it("subtracts the named keys from the materialized document", () => {
     expect(Sql(Root().without("age"))).to.equal(
-      `SELECT (SELECT "t1"."kept" - array['age']::text[]` +
-        ` FROM (SELECT ${DOCUMENT} AS "kept") AS "t1"` +
-        ` WHERE jsonb_typeof("t1"."kept") IN ('object', 'array'))` +
-        ` AS "value" ${FROM_TABLE}`,
+      `SELECT (${DOCUMENT} - array['age']::text[]) AS "value" ${FROM_TABLE}`,
     );
   });
 

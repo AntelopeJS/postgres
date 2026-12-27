@@ -31,12 +31,15 @@ import {
   type JoinKind,
   OUTPUT_COLUMN,
   type Relation,
+  SetOverlay,
   SetProjection,
 } from "./relation";
 import {
   HasFlag,
   Nested,
+  OpenMembers,
   Prepare,
+  PrepareRow,
   type RelationFlag,
   Render,
   SINGLE_ROW,
@@ -320,8 +323,13 @@ function Replaced(document: Compiled, key: string, value: Compiled): Compiled {
  */
 const LookupStage: PipelineStage = (relation, stage, context) => {
   const keys = KeysOf(stage);
-  const prepared = Prepare(relation, LOOKUP_BLOCKERS, context);
-  const local = prepared.source.field(keys.localKey);
+  const members = OpenMembers(relation);
+  const { relation: prepared, row } = PrepareRow(
+    relation,
+    LOOKUP_BLOCKERS,
+    context,
+  );
+  const local = row.field(keys.localKey);
   const form = FormOf(local, keys.localKey);
   const other = LookedUp(stage, context);
   const under = Correlatable(other);
@@ -345,10 +353,15 @@ const LookupStage: PipelineStage = (relation, stage, context) => {
     sql: QualifiedColumn(alias, OUTPUT_COLUMN),
     type: form.replaced(answer.type),
   };
-  return SetProjection(
-    prepared,
-    Replaced(CurrentValue(prepared), keys.localKey, looked),
-  );
+  const document = Replaced(CurrentValue(prepared), keys.localKey, looked);
+  return members
+    ? SetOverlay(
+        prepared,
+        document,
+        members,
+        new Map([[keys.localKey, looked]]),
+      )
+    : SetProjection(prepared, document);
 };
 
 /** The stages that bring a second query into the pipeline beside the one it is folding. */

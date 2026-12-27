@@ -10,7 +10,8 @@ import {
 } from "./sql";
 import type { SqlType } from "./types";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
-import { ExternalNames } from "./row-source";
+import { ColumnRowSource, ExternalNames, type RowSource } from "./row-source";
+import { DocumentRowSource } from "./document-source";
 import {
   type JoinClause,
   OUTPUT_COLUMN,
@@ -111,30 +112,29 @@ const BOUND_PARAMETER = /\$\d/;
 const QUOTED = /"(?:[^"]|"")*"|'(?:[^']|'')*'/g;
 
 /**
- * Takes the order terms off the relation, spelled exactly as the clause spells them.
- *
- * The one door for a stage that absorbs an aggregate, which each of the two do for a
- * different reason and with a different answer: a stream aggregate discards the terms outright,
- * since no ordering can change what it reduces to, while a subquery's aggregate re-emits them
- * inside `jsonb_agg(… ORDER BY …)`, where they are the whole of what makes the array's order a
- * promise rather than an observation.
- *
- * **The refusal asserts that an order term carries no `$n`, rather than assuming it.** Absorbing is
- * the one place this pipeline discards compiled text, and a discarded term holding a `$n` leaves
- * the statement binding a parameter no fragment references — `bind message supplies N parameters,
- * but prepared statement requires M`, naming nothing about the query. It holds today because
- * `orderBy` builds its terms from `source.field(name)` with no default and therefore decodes
- * nothing; an `orderBy` that ever decoded an argument has to render its terms into a subselect
- * instead, and this says so where the edit lands rather than in a comment nobody reads.
+ * Takes the order terms off the relation, spelled exactly as the clause spells them, for a nested
+ * query that re-emits them inside `jsonb_agg(… ORDER BY …)`, where they are the whole of what makes
+ * the array's order a promise rather than an observation.
  */
 export function AbsorbOrder(relation: Relation): string | undefined {
   const terms = OrderTerms(relation);
-  assert(
-    terms === undefined || !BOUND_PARAMETER.test(terms.replace(QUOTED, "")),
-    "An order term must carry no bound parameter, since absorbing an aggregate discards it",
-  );
   relation.orderBy = [];
   return terms;
+}
+
+/**
+ * Drops the order terms of a relation whose aggregate no ordering can change.
+ *
+ * It refuses a term that carries a `$n`: the statement would bind a parameter no fragment
+ * references, which PostgreSQL reports without naming anything about the query. Only a sort on a
+ * projected document's member can carry one, and an aggregate wraps a projection first.
+ */
+export function DiscardOrder(relation: Relation): void {
+  const terms = AbsorbOrder(relation);
+  assert(
+    terms === undefined || !BOUND_PARAMETER.test(terms.replace(QUOTED, "")),
+    "An order term must carry no bound parameter where an aggregate discards it",
+  );
 }
 
 const ONE_ROW = "1";
@@ -387,4 +387,49 @@ export function HasFlag(
   flags: readonly RelationFlag[],
 ): boolean {
   return flags.some((flag) => FLAG_PREDICATES[flag](relation));
+}
+
+const ROW_CHOICES: readonly RelationFlag[] = [
+  "limit",
+  "offset",
+  "distinct",
+  "aggregated",
+];
+
+/**
+ * The members of the document each row yields, where a stage may read them without a wrap.
+ *
+ * Nothing once the relation has chosen its rows: a stage after a bound works on those rows alone,
+ * and a join absorbed under the bound would run for every row it discards.
+ */
+export function OpenMembers(relation: Relation): RowSource | undefined {
+  if (HasFlag(relation, ROW_CHOICES)) {
+    return undefined;
+  }
+  if (relation.projection) {
+    return relation.members;
+  }
+  return relation.source instanceof ColumnRowSource
+    ? new DocumentRowSource(relation.source)
+    : undefined;
+}
+
+/** The relation a stage continues, and the row it reads. */
+interface PreparedRow {
+  relation: Relation;
+  row: RowSource;
+}
+
+/** {@link Prepare} for a stage that reads members, which a projection blocks only where it hides them. */
+export function PrepareRow(
+  relation: Relation,
+  blockedBy: readonly RelationFlag[],
+  context: DecodingContext,
+): PreparedRow {
+  const members = relation.projection && OpenMembers(relation);
+  if (members) {
+    return { relation, row: members };
+  }
+  const prepared = Prepare(relation, blockedBy, context);
+  return { relation: prepared, row: prepared.source };
 }

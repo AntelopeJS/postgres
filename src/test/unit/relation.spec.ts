@@ -21,6 +21,7 @@ import {
 } from "../../implementations/database/relation";
 import {
   AbsorbOrder,
+  DiscardOrder,
   Nested,
   Prepare,
   Render,
@@ -381,18 +382,20 @@ describe("AbsorbOrder", () => {
   it("hands back nothing for a relation that carries no ordering", () => {
     expect(AbsorbOrder(NewTable())).to.equal(undefined);
   });
+});
 
+describe("DiscardOrder", () => {
   it("takes a name that reads like a parameter for the name it is", () => {
     const relation = NewTable();
     const sql = `("t0"."a""$1" -> 'it''s $2')`;
     relation.orderBy.push({ sql, descending: false });
-    expect(AbsorbOrder(relation)).to.equal(`${sql} ASC`);
+    expect(() => DiscardOrder(relation)).to.not.throw();
   });
 
-  it("refuses a term carrying a parameter, which absorbing would unbind", () => {
+  it("refuses a term carrying a parameter, which discarding would unbind", () => {
     const relation = NewTable();
     relation.orderBy.push({ sql: '("t0"."car" = $1)', descending: false });
-    expect(() => AbsorbOrder(relation)).to.throw(/order term/);
+    expect(() => DiscardOrder(relation)).to.throw(/order term/);
   });
 });
 

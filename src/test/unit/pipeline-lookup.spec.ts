@@ -33,10 +33,7 @@ const COLLECTED_LATERAL_ALIAS = "t3";
 const WRAP_ALIAS = "t1";
 const WRAPPED_LATERAL_ALIAS = "t3";
 
-const CHAINED_WRAP_ALIAS = "t3";
-const CHAINED_LATERAL_ALIAS = "t5";
-
-const FILTER_WRAP_ALIAS = "t3";
+const CHAINED_LATERAL_ALIAS = "t4";
 
 /** A plucked other query keeps its own root alias: the correlation goes under the projection. */
 const PLUCKED_RIGHT_ALIAS = "t1";
@@ -358,28 +355,20 @@ describe("a lookup over a relation that has already chosen its rows", () => {
     ]);
   });
 
-  it("chains, wrapping once between the two and reading the first's value column", () => {
-    const sql = Sql(ChainedLookup());
+  it("chains as two joins of one relation, building the row's document once", () => {
     const { relation } = Apply(ChainedLookup());
-    expect(relation.alias).to.equal(CHAINED_WRAP_ALIAS);
-    expect(Occurrences(sql, `AS "${CHAINED_WRAP_ALIAS}"`)).to.equal(1);
-    expect(Occurrences(sql, LATERAL)).to.equal(2);
     expect(relation.joins.map((join) => join.alias)).to.deep.equal([
+      LATERAL_ALIAS,
       CHAINED_LATERAL_ALIAS,
     ]);
-    expect(relation.joins[0].from).to.contain(
-      `"${CHAINED_WRAP_ALIAS}"."value"`,
-    );
+    expect(Occurrences(Sql(ChainedLookup()), DOCUMENT)).to.equal(1);
   });
 
-  it("is wrapped by a filter behind it, which then reads a plain column", () => {
+  it("lets a filter behind it read the row's column, not the document it answers", () => {
     const { relation } = Apply(FilteredLookup());
-    expect(relation.alias).to.equal(FILTER_WRAP_ALIAS);
-    expect(relation.joins).to.deep.equal([]);
-    expect(relation.where[0]).to.contain(
-      `"${FILTER_WRAP_ALIAS}"."value" -> 'age'`,
-    );
-    expect(relation.where[0]).to.not.contain(LATERAL);
+    expect(relation.joins).to.have.length(1);
+    expect(relation.where[0]).to.contain('"t0"."age"');
+    expect(relation.where[0]).to.not.contain("jsonb_build_object");
   });
 });
 

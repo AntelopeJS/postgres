@@ -248,11 +248,10 @@ function WithoutUnreadMaps(stages: QueryStage[]): QueryStage[] {
  * applied to the stages rather than to the seed. {@link SUB_STREAM_STAGES} is where the reason its
  * answer does not depend on them is written down; folding them anyway would decode a mapper body, bind
  * its constants, and then discard the text holding them — leaving the statement binding a `$n` no
- * fragment references, which fails the bind `relation.ts:AbsorbOrder` names. A body this compiler
- * could not
- * have decoded — or a `map` carrying none at all — goes unrefused with them, which is the correct
- * `count(*)` either way since `map` is one-to-one. Deciding the shape before decoding anything is
- * what `join` and `lookup` do for the same reason.
+ * fragment references, which fails the bind `render.ts:DiscardOrder` names. A body this compiler
+ * could not have decoded — or a `map` carrying none at all — goes unrefused with them, which is the
+ * correct `count(*)` either way since `map` is one-to-one. Deciding the shape before decoding
+ * anything is what `join` and `lookup` do for the same reason.
  *
  * A `distinct` ahead of the `count` is what takes the shortcut away, and so is any other stage: a
  * dedup makes the mapped value the thing being counted rather than the rows, and anything else in
