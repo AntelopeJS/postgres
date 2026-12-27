@@ -11,7 +11,11 @@ import {
   Schemas,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
-import { REGISTRATION_TIMEOUT_MS, RegistrationsSettled } from "./sales";
+import {
+  AsOwner,
+  REGISTRATION_TIMEOUT_MS,
+  RegistrationsSettled,
+} from "./sales";
 
 const SCHEMA_ID = "sales";
 
@@ -183,6 +187,42 @@ describe("the key an external relation's _id aliases", () => {
       expect(KeyColumns(relation)).to.equal(undefined);
     });
   }
+});
+
+/** Runs `body` over relations of the client's schema that only it needs. */
+async function WithRelations(
+  create: string[],
+  drop: string,
+  body: () => Promise<void>,
+): Promise<void> {
+  await AsOwner(async (owner) => {
+    for (const statement of create) {
+      await owner.query(statement);
+    }
+  });
+  try {
+    await body();
+  } finally {
+    await AsOwner((owner) => owner.query(drop));
+  }
+}
+
+describe("a column typed as a domain over another domain", () => {
+  it("reads as the type at the end of the chain", () =>
+    WithRelations(
+      [
+        "CREATE DOMAIN sales.label AS varchar(20)",
+        "CREATE DOMAIN sales.short_label AS sales.label CHECK (length(VALUE) < 10)",
+        "CREATE TABLE sales.labelled (id int PRIMARY KEY, label sales.short_label)",
+        "GRANT SELECT ON sales.labelled TO dms_client",
+      ],
+      "DROP TABLE sales.labelled; DROP DOMAIN sales.short_label; DROP DOMAIN sales.label",
+      async () => {
+        await Register({ labelled: Table({ label: "string" }) });
+        const { fields } = GetTableModel(SCHEMA_ID, "labelled");
+        expect(fields.label.native?.castType).to.equal("character varying");
+      },
+    ));
 });
 
 describe("an external registration that a later call overtakes", () => {

@@ -72,7 +72,17 @@ const COLUMNS_SQL = `
     ) END AS "enumLabels"
   FROM pg_attribute a
   JOIN pg_type t ON t.oid = a.atttypid
-  JOIN pg_type b ON b.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
+  JOIN LATERAL (
+    WITH RECURSIVE base AS (
+      SELECT t.oid, t.typtype, t.typbasetype
+      UNION ALL
+      SELECT n.oid, n.typtype, n.typbasetype
+      FROM base JOIN pg_type n ON n.oid = base.typbasetype
+      WHERE base.typtype = 'd'
+    )
+    SELECT oid FROM base WHERE typtype <> 'd'
+  ) resolved ON true
+  JOIN pg_type b ON b.oid = resolved.oid
   LEFT JOIN pg_type e ON e.oid = b.typelem AND b.typcategory = 'A'
   WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
   ORDER BY a.attnum`;
