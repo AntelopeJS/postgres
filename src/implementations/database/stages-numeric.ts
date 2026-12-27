@@ -2,7 +2,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { OptionsOf } from "./utils";
 
 import { Unify } from "./coerce";
-import type { Compiled } from "./sql";
+import { type Compiled, JSON_NULL } from "./sql";
 import { FLOAT, type SqlType, TEXT, TIMESTAMP } from "./types";
 import { AsFloat, FLOAT_CAST, Moment, Numeric, Text } from "./readings";
 import {
@@ -70,9 +70,13 @@ const ConcatText: Arithmetic = (left, right) => ({
   type: TEXT,
 });
 
+function PresentList(list: Compiled): string {
+  return `NULLIF(${list.sql}, ${JSON_NULL})`;
+}
+
 /** A json `null` operand answers NULL, as every other `add` does, instead of becoming an element. */
 const ConcatArray: Arithmetic = (left, right) => ({
-  sql: `(${left.sql} || NULLIF(${right.sql}, 'null'::jsonb))`,
+  sql: `(${PresentList(left)} || ${PresentList(right)})`,
   type: Unify(left.type, right.type),
 });
 

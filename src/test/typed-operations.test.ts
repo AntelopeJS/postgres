@@ -12,6 +12,7 @@ interface Row {
   suffix: string;
   tags: string[];
   more: string[];
+  undeclared: string[] | null;
   age: number;
   bornAt: Date;
   field: "name" | "suffix";
@@ -50,6 +51,7 @@ async function SeedRow(): Promise<void> {
       suffix: "!",
       tags: ["a"],
       more: ["b"],
+      undeclared: null,
       age: 36,
       bornAt: new Date(BORN_AT),
       field: "name",
@@ -122,6 +124,18 @@ describe("the operations interface-database 0.3.0 types", () => {
         }))
         .run(),
       [{ number: null, date: null, text: null, list: null }],
+    );
+  });
+
+  it("add answers null for a list stored as null, on either side", async () => {
+    assert.deepEqual(
+      await Rows()
+        .map((row) => ({
+          left: row.key("undeclared").add(row.key("tags")),
+          right: row.key("tags").add(row.key("undeclared")),
+        }))
+        .run(),
+      [{ left: null, right: null }],
     );
   });
 
