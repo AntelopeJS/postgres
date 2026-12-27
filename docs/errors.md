@@ -49,7 +49,6 @@ A cursor holds a pooled connection for as long as it is open, so the module recl
 
 | What you did                                               | Message                                                                                         |
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Named an index that does not exist                         | `Unknown index '{indexId}' on '{schema}.{table}'`                                               |
 | `between` on a compound index                              | `The 'between' stage ranges over one field, but '{name}' names {n}`                             |
 | `between` on a field declared as an array                  | `The 'between' stage ranges over one value, but '{name}' holds a list`                          |
 | `getAll` key of the wrong arity for a compound index       | `The '{indexId}' index takes a key of {n} values, received {m}`                                 |

@@ -31,8 +31,9 @@ const NUMERIC_TEXT_PATTERN = `'^\\s*[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]
 /** The guarded reading a text key gets against a `number` column, which a cast would refuse. */
 function AsNumber(param: string): string {
   return (
-    `(CASE WHEN (${param}::text) ~ ${NUMERIC_TEXT_PATTERN}` +
-    ` THEN (((${param}::text))::double precision) END)`
+    `((CASE WHEN (${param}::text) ~ ${NUMERIC_TEXT_PATTERN}` +
+    ` AND pg_input_is_valid((${param}::text), 'double precision')` +
+    ` THEN (${param}::text) END)::double precision)`
   );
 }
 

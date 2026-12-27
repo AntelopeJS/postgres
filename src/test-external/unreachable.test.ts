@@ -73,6 +73,22 @@ describe("an external instance whose first connection fails", () => {
       );
     });
 
+    it("names the server of pool.connectionString, which replaces the URL", async () => {
+      const connectionString = Altered(original.url, (target) => {
+        target.hostname = "127.0.0.1";
+        target.port = CLOSED_PORT;
+      });
+      await Connect({
+        mode: EXTERNAL,
+        url: original.url,
+        pool: { connectionString },
+        catalog: ENABLED,
+      });
+      expect(await Refusal(() => Info())).to.contain(
+        `the server is not answering at 127.0.0.1:${CLOSED_PORT} (ECONNREFUSED)`,
+      );
+    });
+
     it("starts with a database that does not exist", async () => {
       const url = Altered(original.url, (target) => {
         target.pathname = `/${NO_DATABASE}`;

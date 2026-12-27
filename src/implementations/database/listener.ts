@@ -33,7 +33,8 @@ let listening: Promise<void> | undefined;
 let client: Client | undefined;
 let backoffMs = FIRST_BACKOFF_MS;
 let retry: NodeJS.Timeout | undefined;
-let isStopped = false;
+/** Counts the stops, so a connection opened before one is never kept after it. */
+let stops = 0;
 
 /** Adds a subscriber and answers the function that withdraws it again. */
 export function SubscribeToChanges(subscriber: ChangeSubscriber): () => void {
@@ -54,15 +55,13 @@ function CaughtUp() {
   Announce();
 }
 
-function Connected(created: Client): Promise<void> {
-  return created.connect().then(() => {
-    void created.query(LISTEN);
-  });
+function End(ended: Client): Promise<void> {
+  return ended.end().catch(() => undefined);
 }
 
 /** Re-listens, then tells every feed to catch up, since anything raised while down is lost. */
 function Reconnect() {
-  if (isStopped || retry) {
+  if (retry) {
     return;
   }
   retry = setTimeout(() => {
@@ -85,14 +84,33 @@ function Failed(err: Error) {
   Lost();
 }
 
+/** Opens the connection and listens on it; one a stop overtook is closed and reported to nobody. */
 async function Establish(): Promise<void> {
+  const startedAt = stops;
   const created = new Client(ConnectionConfig());
-  created.on(ERROR, Failed);
+  created.on(ERROR, (err) => {
+    if (client === created) {
+      Failed(err);
+    }
+  });
   created.on(NOTIFICATION, (message) => {
     Announce(message.payload);
   });
-  await Connected(created);
-  client = created;
+  try {
+    await created.connect();
+    if (stops !== startedAt) {
+      await End(created);
+      return;
+    }
+    client = created;
+    await created.query(LISTEN);
+  } catch (err) {
+    void End(created);
+    if (stops !== startedAt) {
+      return;
+    }
+    throw err;
+  }
   backoffMs = FIRST_BACKOFF_MS;
 }
 
@@ -113,7 +131,6 @@ async function Establish(): Promise<void> {
  * only latency, so a feed whose listener never came up still delivers on its fallback poll.
  */
 export function EnsureListening(): Promise<void> {
-  isStopped = false;
   if (!listening) {
     listening = Establish().catch((err: unknown) => {
       Logger.Warn(LISTENER_FAILED, err);
@@ -125,7 +142,7 @@ export function EnsureListening(): Promise<void> {
 
 /** Ends the listener; registered below so `Disconnect` closes it rather than leaving it open. */
 async function StopListening(): Promise<void> {
-  isStopped = true;
+  stops++;
   if (retry) {
     clearTimeout(retry);
     retry = undefined;
@@ -135,7 +152,7 @@ async function StopListening(): Promise<void> {
   listening = undefined;
   backoffMs = FIRST_BACKOFF_MS;
   if (open) {
-    await open.end().catch(() => undefined);
+    await End(open);
   }
 }
 

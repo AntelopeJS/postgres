@@ -78,7 +78,7 @@ const NUMERIC_TEXT_PATTERN =
   "'^\\s*[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*$'";
 
 function AsNumericText(sql: string): string {
-  return `(CASE WHEN ${sql} ~ ${NUMERIC_TEXT_PATTERN} THEN ((${sql})::double precision) END)`;
+  return `((CASE WHEN ${sql} ~ ${NUMERIC_TEXT_PATTERN} AND pg_input_is_valid(${sql}, 'double precision') THEN ${sql} END)::double precision)`;
 }
 
 function Finite(sql: string): string {
@@ -169,7 +169,7 @@ describe("add", () => {
   it("concatenates two arrays and keeps the element type", () => {
     const out = Compile((doc) => doc.key("tags").add(["x"]));
     expect(out.sql).to.equal(
-      `("t"."tags" || NULLIF(($1::jsonb), 'null'::jsonb))`,
+      `(NULLIF("t"."tags", 'null'::jsonb) || NULLIF(($1::jsonb), 'null'::jsonb))`,
     );
     expect(out.type).to.deep.equal(ArrayOf(TEXT));
   });

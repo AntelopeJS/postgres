@@ -72,6 +72,24 @@ describe("atomic mutation acknowledgement loss", () => {
     }
   });
 
+  for (const { severity, code, outcome } of [
+    { severity: "ERREUR", code: "22012", outcome: "throws" },
+    { severity: "FEHLER", code: "57014", outcome: "throws" },
+    { severity: "FATAL", code: "57P01", outcome: "unknown" },
+    { severity: "ВАЖНО", code: "57P01", outcome: "unknown" },
+    { severity: "PANIK", code: "XX000", outcome: "unknown" },
+  ]) {
+    it(`reads ${severity} ${code}, as a translated server spells it, as ${outcome}`, async () => {
+      const error = new DatabaseError("translated", 0, "error");
+      error.severity = severity;
+      error.code = code;
+      const answer = await ExecuteAtomicWrite("UPDATE", [], async () => {
+        throw error;
+      }).catch(() => "throws");
+      expect(answer).to.equal(outcome);
+    });
+  }
+
   it("returns unknown on a rejected dispatch and never retries", async () => {
     let calls = 0;
     const outcome = await ExecuteAtomicWrite("UPDATE", [], async () => {

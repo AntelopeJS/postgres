@@ -382,6 +382,13 @@ describe("AbsorbOrder", () => {
     expect(AbsorbOrder(NewTable())).to.equal(undefined);
   });
 
+  it("takes a name that reads like a parameter for the name it is", () => {
+    const relation = NewTable();
+    const sql = `("t0"."a""$1" -> 'it''s $2')`;
+    relation.orderBy.push({ sql, descending: false });
+    expect(AbsorbOrder(relation)).to.equal(`${sql} ASC`);
+  });
+
   it("refuses a term carrying a parameter, which absorbing would unbind", () => {
     const relation = NewTable();
     relation.orderBy.push({ sql: '("t0"."car" = $1)', descending: false });

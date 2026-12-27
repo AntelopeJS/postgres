@@ -133,6 +133,26 @@ export const AtomicWrite: WriteCompiler = (target, stage, context) => {
   };
 };
 
+const STATEMENT_ERROR = "ERROR";
+const SESSION_ENDED = ["FATAL", "PANIC"];
+/** The SQLSTATEs PostgreSQL may end a session with, whose statement may have committed all the same. */
+const SESSION_ENDING_CODE = /^(?:08|25P0[34]|53|57P|58|XX)/;
+
+/**
+ * Whether the server refused the statement and nothing of it was kept. The server translates
+ * `severity` under `lc_messages`, so a word that is not English is judged by the SQLSTATE.
+ */
+function IsDefinitive(error: DatabaseError): boolean {
+  if (error.severity === STATEMENT_ERROR) {
+    return true;
+  }
+  return (
+    error.code !== undefined &&
+    !SESSION_ENDED.includes(error.severity ?? "") &&
+    !SESSION_ENDING_CODE.test(error.code)
+  );
+}
+
 export async function ExecuteAtomicWrite(
   sql: string,
   params: unknown[],
@@ -142,7 +162,7 @@ export async function ExecuteAtomicWrite(
     const result = await execute(sql, params);
     return result.rows.length === 0 ? "not-applied" : "applied";
   } catch (error) {
-    if (error instanceof DatabaseError && error.severity === "ERROR") {
+    if (error instanceof DatabaseError && IsDefinitive(error)) {
       throw error;
     }
     return "unknown";

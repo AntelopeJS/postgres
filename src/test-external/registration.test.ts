@@ -8,9 +8,14 @@ import {
 import { Logger } from "../logger";
 import {
   GetTableModel,
+  Schemas,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
-import { REGISTRATION_TIMEOUT_MS, RegistrationsSettled } from "./sales";
+import {
+  AsOwner,
+  REGISTRATION_TIMEOUT_MS,
+  RegistrationsSettled,
+} from "./sales";
 
 const SCHEMA_ID = "sales";
 
@@ -182,4 +187,85 @@ describe("the key an external relation's _id aliases", () => {
       expect(KeyColumns(relation)).to.equal(undefined);
     });
   }
+});
+
+/** Runs `body` over relations of the client's schema that only it needs. */
+async function WithRelations(
+  create: string[],
+  drop: string,
+  body: () => Promise<void>,
+): Promise<void> {
+  await AsOwner(async (owner) => {
+    for (const statement of create) {
+      await owner.query(statement);
+    }
+  });
+  try {
+    await body();
+  } finally {
+    await AsOwner((owner) => owner.query(drop));
+  }
+}
+
+describe("a unique index that also includes a nullable column", () => {
+  it("is still the key of its table, since only its key columns identify a row", () =>
+    WithRelations(
+      [
+        "CREATE TABLE sales.covered (code text NOT NULL, note text)",
+        "CREATE UNIQUE INDEX ON sales.covered (code) INCLUDE (note)",
+        "GRANT SELECT ON sales.covered TO dms_client",
+      ],
+      "DROP TABLE sales.covered",
+      async () => {
+        await Register({ covered: Table({ note: "string" }) });
+        expect(KeyColumns("covered")).to.deep.equal(["code"]);
+      },
+    ));
+});
+
+describe("a column typed as a domain over another domain", () => {
+  it("reads as the type at the end of the chain", () =>
+    WithRelations(
+      [
+        "CREATE DOMAIN sales.label AS varchar(20)",
+        "CREATE DOMAIN sales.short_label AS sales.label CHECK (length(VALUE) < 10)",
+        "CREATE TABLE sales.labelled (id int PRIMARY KEY, label sales.short_label)",
+        "GRANT SELECT ON sales.labelled TO dms_client",
+      ],
+      "DROP TABLE sales.labelled; DROP DOMAIN sales.short_label; DROP DOMAIN sales.label",
+      async () => {
+        await Register({ labelled: Table({ label: "string" }) });
+        const { fields } = GetTableModel(SCHEMA_ID, "labelled");
+        expect(fields.label.native?.castType).to.equal("character varying");
+      },
+    ));
+});
+
+describe("an external registration that a later call overtakes", () => {
+  const SLOWER: SchemaDefinition = {
+    accounts: Table({ id: "number" }),
+    ...Object.fromEntries(
+      ["tags", "order_lines", "events", "raw_log", "contacts", "flags"].map(
+        (tableId) => [tableId, Table({})],
+      ),
+    ),
+  };
+
+  it("does not replace the newer definition", async () => {
+    await Promise.all([
+      Schemas.register(SCHEMA_ID, SLOWER),
+      Schemas.register(SCHEMA_ID, { accounts: Table({ id: "string" }) }),
+    ]);
+    const { fields } = GetTableModel(SCHEMA_ID, "accounts");
+    expect(fields.id.type.kind).to.equal("text");
+  });
+
+  it("does not bring an unregistered schema back", async () => {
+    const registered = Schemas.register(SCHEMA_ID, SLOWER);
+    Schemas.unregister(SCHEMA_ID);
+    await registered;
+    expect(() => GetTableModel(SCHEMA_ID, "accounts")).to.throw(
+      "Unknown schema",
+    );
+  });
 });

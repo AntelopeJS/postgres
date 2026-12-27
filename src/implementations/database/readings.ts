@@ -112,7 +112,7 @@ const NUMERATION: Partial<Record<SqlType["kind"], Numeration>> = {
   timestamp: (sql) =>
     `((EXTRACT(EPOCH FROM ${sql}) * ${MILLISECONDS_PER_SECOND})::double precision)`,
   text: (sql) =>
-    `(CASE WHEN ${sql} ~ ${NUMERIC_TEXT} THEN ((${sql})::double precision) END)`,
+    `((CASE WHEN ${sql} ~ ${NUMERIC_TEXT} AND ${ParsesAs(sql, FLOAT)} THEN ${sql} END)${FLOAT_CAST})`,
 };
 
 /**
@@ -126,11 +126,15 @@ const NUMERATION: Partial<Record<SqlType["kind"], Numeration>> = {
  *
  * **The text reading is narrower than `Number` and deliberately so**, which is why this does not
  * claim to be it: the pattern admits a decimal literal with an optional sign, exponent and
- * surrounding space, and nothing else. So `""` is NULL where `Number("")` is `0`, `"0x10"` is NULL
- * where JavaScript reads 16, and `"Infinity"` is NULL where JavaScript and `float8` both read an
- * infinity. The first two are inputs `float8` itself refuses, and the third is a value nothing
- * downstream can carry — json cannot spell it and {@link ClampToRange} exists because the integer
- * casts raise on it. A wider pattern would trade a NULL for a value the caller did not store.
+ * surrounding space, within the range of `float8`, and nothing else. So `""` is NULL where
+ * `Number("")` is `0`, `"0x10"` is NULL where JavaScript reads 16, and `"Infinity"` is NULL where
+ * JavaScript and `float8` both read an infinity. The first two are inputs `float8` itself refuses,
+ * and the third is a value nothing downstream can carry — json cannot spell it and
+ * {@link ClampToRange} exists because the integer casts raise on it. A wider pattern would trade a
+ * NULL for a value the caller did not store.
+ *
+ * The cast sits outside the `CASE`, because the planner folds an immutable cast of a constant
+ * inside it before the test runs.
  */
 export function Numeric(value: Compiled): Compiled {
   const numeration = NUMERATION[value.type.kind];

@@ -220,6 +220,10 @@ describe("values an external column cannot hold", () => {
     ["w_items", { sku: "nope", qty: 1 }, "sku"],
     ["w_serial", { id: 5.5, label: "v3" }, "id"],
     ["w_lines", { order_id: 1, line_no: 1, qty: 1.5 }, "qty"],
+    ["w_lines", { order_id: 1, line_no: 1, qty: 2 ** 31 }, "qty"],
+    ["w_accounts", { code: "v4", big: 2 ** 63 }, "big"],
+    ["w_accounts", { code: "v5", rating: 1e300 }, "rating"],
+    ["w_accounts", { code: "v6", rating: 1e-300 }, "rating"],
   ];
 
   for (const [table, document, field] of INVALID_VALUES) {
