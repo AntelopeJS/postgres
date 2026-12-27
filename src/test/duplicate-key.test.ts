@@ -177,3 +177,40 @@ describe("duplicate keys", () => {
     expect(await Accounts(schema, BETA).count().run()).to.equal(1);
   });
 });
+
+describe("upserting a batch of rows with different fields", () => {
+  it("keeps the fields an upserted row is silent about, whatever the fields are called", async () => {
+    const schemaId = "comma_fields";
+    await Query(
+      `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(schemaId))} CASCADE`,
+    );
+    const commas = new Schema<{
+      t: { _id?: string; "a,b"?: string; a?: string; b?: string };
+    }>(schemaId, {
+      t: { fields: { "a,b": "string", a: "string", b: "string" }, indexes: {} },
+    });
+    const table = () => commas.instance(ALPHA).table("t");
+    const stored = [
+      { _id: "1", "a,b": "ab1", a: "a1", b: "b1" },
+      { _id: "2", "a,b": "ab2", a: "a2", b: "b2" },
+    ];
+    await table().insert(stored).run();
+    await table()
+      .insert(
+        [
+          { _id: "1", "a,b": "new" },
+          { _id: "2", a: "new", b: "new" },
+        ],
+        { conflict: "update" },
+      )
+      .run();
+    const rows = await table()
+      .orderBy("_id")
+      .pluck("_id", "a,b", "a", "b")
+      .run();
+    expect(rows).to.deep.equal([
+      { ...stored[0], "a,b": "new" },
+      { ...stored[1], a: "new", b: "new" },
+    ]);
+  });
+});
