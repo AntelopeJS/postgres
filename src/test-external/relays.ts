@@ -39,7 +39,7 @@ function IsTcpAddress(
   return address !== null && typeof address !== "string";
 }
 
-function PortOf(server: Server): number {
+export function PortOf(server: Server): number {
   const address = server.address();
   if (!IsTcpAddress(address)) {
     throw new Error("the relay is not listening on a TCP port");
