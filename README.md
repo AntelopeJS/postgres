@@ -118,8 +118,8 @@ This repository documents what is specific to the PostgreSQL backend:
 
 | Package                                  | Supported | Tested with |
 | ---------------------------------------- | --------- | ----------- |
-| `@antelopejs/interface-core`             | `~0.5.0`  | `0.5.5`     |
-| `@antelopejs/interface-database`         | `~0.4.7`  | `0.4.7`     |
+| `@antelopejs/interface-core`             | `~0.5.0`  | `0.5.6`     |
+| `@antelopejs/interface-database`         | `~0.4.7`  | `0.4.8`     |
 | `@antelopejs/interface-database-catalog` | `~0.1.1`  | `0.1.2`     |
 
 <!-- antelopejs-docs-compat:end -->
