@@ -207,6 +207,22 @@ async function WithRelations(
   }
 }
 
+describe("a unique index that also includes a nullable column", () => {
+  it("is still the key of its table, since only its key columns identify a row", () =>
+    WithRelations(
+      [
+        "CREATE TABLE sales.covered (code text NOT NULL, note text)",
+        "CREATE UNIQUE INDEX ON sales.covered (code) INCLUDE (note)",
+        "GRANT SELECT ON sales.covered TO dms_client",
+      ],
+      "DROP TABLE sales.covered",
+      async () => {
+        await Register({ covered: Table({ note: "string" }) });
+        expect(KeyColumns("covered")).to.deep.equal(["code"]);
+      },
+    ));
+});
+
 describe("a column typed as a domain over another domain", () => {
   it("reads as the type at the end of the chain", () =>
     WithRelations(

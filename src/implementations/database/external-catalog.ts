@@ -92,7 +92,7 @@ const INDEXES_SQL = `
     m.amname = 'btree' AS btree,
     x.indisvalid AND x.indpred IS NULL AND x.indexprs IS NULL AS total,
     NOT EXISTS (
-      SELECT 1 FROM unnest(x.indkey::int2[]) k(n)
+      SELECT 1 FROM unnest((x.indkey::int2[])[0:x.indnkeyatts - 1]) k(n)
       JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.n
       WHERE NOT a.attnotnull
     ) AS "notNull",
