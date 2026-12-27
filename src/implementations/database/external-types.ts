@@ -417,9 +417,12 @@ function GuardedAs(type: string): Conversion {
 
 const AtUtc: Conversion = (other) => `(${other} AT TIME ZONE 'UTC')`;
 
-/** `real` equality: the number as the `real` the column stores, since 0.1::real is not 0.1. */
+/**
+ * `real` equality: the number as the `real` the column stores, since 0.1::real is not 0.1, or NULL
+ * for a number no `real` holds, which equals none.
+ */
 const RealConversion: Conversion = (other, operator) =>
-  operator === "=" ? `(${other})::real` : other;
+  operator === "=" ? Guarded(`(${other})::text`, "real") : other;
 
 type ConversionOf = (castType: string) => Conversion;
 
@@ -573,13 +576,16 @@ export function ReadOnlyReason(descriptor: ColumnDescriptor): string {
   return `a ${descriptor.native} column, read-only in this version`;
 }
 
-/** The largest whole number a `bigint` holds, the bound for any integer type not listed below. */
-const BIGINT_LIMIT = "9223372036854775807";
+/** The bound of a `bigint`, and of any integer type not listed below. */
+const BIGINT_LIMIT = "9223372036854775808";
 
-/** The largest whole number each integer type holds, which a written number is checked against. */
+/**
+ * The power of two each integer type stops short of, and reaches when negated. A `double precision`
+ * holds it exactly, where it rounds the largest `bigint` up to it.
+ */
 const INTEGER_LIMITS = new Map([
-  ["smallint", "32767"],
-  ["integer", "2147483647"],
+  ["smallint", "32768"],
+  ["integer", "2147483648"],
   ["bigint", BIGINT_LIMIT],
 ]);
 
@@ -600,10 +606,10 @@ const LengthCheck: Check = (value, descriptor) =>
 
 const WholeNumberCheck: Check = (value, descriptor) => {
   const limit = INTEGER_LIMITS.get(descriptor.castType) ?? BIGINT_LIMIT;
-  return `(${value} = trunc(${value}) AND abs(${value}) <= ${limit})`;
+  return `(${value} = trunc(${value}) AND ${value} >= -${limit} AND ${value} < ${limit})`;
 };
 
-const NumericCheck: Check = (value, descriptor) =>
+const RenderedCheck: Check = (value, descriptor) =>
   `pg_input_is_valid((${value})::text, ${QuoteLiteral(descriptor.native)})`;
 
 /**
@@ -630,7 +636,8 @@ const CHECKS: Partial<
   float: {
     int: WholeNumberCheck,
     int8: WholeNumberCheck,
-    numeric: NumericCheck,
+    float4: RenderedCheck,
+    numeric: RenderedCheck,
   },
 };
 
