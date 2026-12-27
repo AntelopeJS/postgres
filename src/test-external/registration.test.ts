@@ -8,6 +8,7 @@ import {
 import { Logger } from "../logger";
 import {
   GetTableModel,
+  Schemas,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
 import { REGISTRATION_TIMEOUT_MS, RegistrationsSettled } from "./sales";
@@ -182,4 +183,33 @@ describe("the key an external relation's _id aliases", () => {
       expect(KeyColumns(relation)).to.equal(undefined);
     });
   }
+});
+
+describe("an external registration that a later call overtakes", () => {
+  const SLOWER: SchemaDefinition = {
+    accounts: Table({ id: "number" }),
+    ...Object.fromEntries(
+      ["tags", "order_lines", "events", "raw_log", "contacts", "flags"].map(
+        (tableId) => [tableId, Table({})],
+      ),
+    ),
+  };
+
+  it("does not replace the newer definition", async () => {
+    await Promise.all([
+      Schemas.register(SCHEMA_ID, SLOWER),
+      Schemas.register(SCHEMA_ID, { accounts: Table({ id: "string" }) }),
+    ]);
+    const { fields } = GetTableModel(SCHEMA_ID, "accounts");
+    expect(fields.id.type.kind).to.equal("text");
+  });
+
+  it("does not bring an unregistered schema back", async () => {
+    const registered = Schemas.register(SCHEMA_ID, SLOWER);
+    Schemas.unregister(SCHEMA_ID);
+    await registered;
+    expect(() => GetTableModel(SCHEMA_ID, "accounts")).to.throw(
+      "Unknown schema",
+    );
+  });
 });

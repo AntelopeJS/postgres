@@ -86,16 +86,20 @@ function QuietNotices(schema: SchemaDefinition) {
   return notices;
 }
 
-/** Reads each parsed table's shape off the catalog instead of converging it. */
+/**
+ * Reads each parsed table's shape off the catalog instead of converging it. A definition replaced
+ * or unregistered while the catalog was read installs nothing, and settles as the current one does.
+ */
 async function InitializeExternal(
   schemaId: string,
   schema: SchemaDefinition,
   parsed: SchemaModel,
 ) {
-  schemaModels.set(
-    schemaId,
-    await DescribeExternalSchema(schemaId, schema, parsed),
-  );
+  const model = await DescribeExternalSchema(schemaId, schema, parsed);
+  if (definitions.get(schemaId) !== schema) {
+    return WaitForSchemaReady(schemaId);
+  }
+  schemaModels.set(schemaId, model);
   scanNotices.set(schemaId, QuietNotices(schema));
 }
 
@@ -114,8 +118,7 @@ async function InitializeExternal(
 async function initialize(schemaId: string, schema: SchemaDefinition) {
   const model = ParseSchema(schemaId, schema);
   if (IsExternal()) {
-    await InitializeExternal(schemaId, schema, model);
-    return;
+    return InitializeExternal(schemaId, schema, model);
   }
   schemaModels.set(schemaId, model);
   scanNotices.set(schemaId, SchemaScanNotices(schemaId, schema, model));
