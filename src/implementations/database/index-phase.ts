@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 
 import { Logger } from "../../logger";
-import { ReadTable } from "./introspect";
+import { ReadTables } from "./introspect";
 import { SchemaName } from "./identifier";
 import type { TablePlan } from "./ddl";
 import { PlanIndexStatements } from "./convergence";
@@ -72,12 +72,13 @@ async function PlanIndexPhase(
   keepsUndeclared: boolean,
 ): Promise<TableIndexing[]> {
   const tables: TableIndexing[] = [];
-  for (const plan of plans) {
-    const actual = await ReadTable(client, schemaName, plan.table);
+  const names = plans.map((plan) => plan.table);
+  const actuals = await ReadTables(client, schemaName, names);
+  for (const [position, plan] of plans.entries()) {
     const statements = PlanIndexStatements(
       schemaName,
       plan,
-      actual,
+      actuals[position],
       keepsUndeclared,
     );
     if (statements.length > 0) {
