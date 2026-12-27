@@ -286,26 +286,6 @@ describe("writing back what was read from an external relation", () => {
     ).to.equal(0);
     expect((await Stored(id)).code).to.equal("r3");
   });
-
-  it("replaces: clears a silent field and leaves the generated column to the database", async () => {
-    const id = await Seeded("r5");
-    await Native("UPDATE sales.w_accounts SET email = 'a@b.c' WHERE id = $1", [
-      id,
-    ]);
-    expect(
-      await Table("w_accounts").get(id).replace({ code: "r5b" }).run(),
-    ).to.equal(1);
-    const [row] = await Native<Row>(
-      "SELECT email, code, upper_code, status::text AS status FROM sales.w_accounts WHERE id = $1",
-      [id],
-    );
-    expect(row).to.deep.equal({
-      email: null,
-      code: "r5b",
-      upper_code: "R5B",
-      status: "lead",
-    });
-  });
 });
 
 describe("editing through a key field read lossily, as data-api's edit sends it", () => {

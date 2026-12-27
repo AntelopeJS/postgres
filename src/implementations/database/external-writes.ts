@@ -108,9 +108,13 @@ function GuardedAssignment(assignment: ExternalAssignment): string {
   return `${QuoteIdentifier(descriptor.column)} = (CASE WHEN ${read} IS NOT DISTINCT FROM ${incoming} THEN ${column} ELSE ${Written(assignment)} END)`;
 }
 
-/** Rows whose read differs from the incoming values: an unchanged write touches no row, and counts 0. */
+/**
+ * Rows whose read differs from the incoming values: an unchanged write touches no row, and counts 0.
+ * A write that sends a column back to its `DEFAULT` takes every row, since no condition can compare
+ * a stored value with a default PostgreSQL evaluates only as it assigns it.
+ */
 function Changed(assignments: ExternalAssignment[]): string[] {
-  if (assignments.length === 0) {
+  if (assignments.some((assignment) => assignment.toDefault)) {
     return [];
   }
   const reads = assignments.map((assignment) =>
@@ -324,7 +328,7 @@ function ChangeStatement(
       Assertion(asserted, context),
     ),
     ...payload.keyFields.map((claim) => KeyFieldAssertion(claim, context)),
-    ...Changed(assignments.filter((assignment) => !assignment.toDefault)),
+    ...Changed(assignments),
   ];
   return {
     sql: `UPDATE ${TableOf(external)} SET ${assignments.map(GuardedAssignment).join(", ")}${WriteWhere(where)}`,
