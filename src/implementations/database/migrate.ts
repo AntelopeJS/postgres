@@ -92,11 +92,21 @@ async function LockTables(
  * row even when nothing changed, and PostgreSQL fails a second process that rewrites it meanwhile
  * with `tuple concurrently updated`.
  */
-function Bootstrap(): Promise<void> {
+function ApplyBootstrap(messages: readonly string[]): Promise<void> {
   return InTransaction(REGISTRY_SCHEMA, async (client) => {
     await LockTables(client, REGISTRY_SCHEMA);
-    await RunEach(client, REGISTRY_SCHEMA, BOOTSTRAP_STATEMENTS);
+    await RunEach(client, REGISTRY_SCHEMA, messages);
   });
+}
+
+/**
+ * Sends the bootstrap as one message. PostgreSQL does not say which statement of a message failed,
+ * so after a failure the statements run again one at a time, and only that attempt can fail.
+ */
+function Bootstrap(): Promise<void> {
+  return ApplyBootstrap([BOOTSTRAP_STATEMENTS.join(";\n")]).catch(() =>
+    ApplyBootstrap(BOOTSTRAP_STATEMENTS),
+  );
 }
 
 function EnsureRegistry(): Promise<void> {
