@@ -13,12 +13,12 @@ import { ID_COLUMN, OptionsOf, type QueryStage } from "./utils";
 import { type Compiled, QualifiedColumn, QuoteIdentifier } from "./sql";
 import {
   type ColumnDescriptor,
-  CheckFor,
   ConversionFor,
   IsReadOnly,
   ReadOnlyReason,
   WritingFor,
 } from "./external-types";
+import { CheckFor } from "./external-checks";
 import {
   type AssertedKey,
   type ExternalAssignment,
