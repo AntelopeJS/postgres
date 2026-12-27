@@ -36,7 +36,6 @@ import type { DocumentView } from "./member";
 
 const EXCLUDED_ROW = "EXCLUDED";
 const INSERTED: PayloadOptions = { id: ID_AS_KEY };
-const SIGNATURE_SEPARATOR = ",";
 const SINGLE_GROUP = 1;
 const GROUP_PREFIX = "g";
 const GROUP_RESULT = "SELECT 1";
@@ -203,9 +202,7 @@ function RowGroups(plan: InsertPlan, rows: InsertRow[]): InsertRow[][] {
   }
   const groups = new Map<string, InsertRow[]>();
   for (const row of rows) {
-    const signature = BatchColumns(plan.origin.model, [row]).join(
-      SIGNATURE_SEPARATOR,
-    );
+    const signature = JSON.stringify(BatchColumns(plan.origin.model, [row]));
     const group = groups.get(signature);
     if (group) {
       group.push(row);

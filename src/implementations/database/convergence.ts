@@ -62,6 +62,7 @@ export interface ConvergencePlan {
 
 const DESTRUCTIVE: MigrationMode = "destructive";
 const CAST_PIVOT_TYPE = PhysicalType(TEXT);
+const JSON_TYPE = PhysicalType(OPAQUE);
 
 const CANONICAL_TYPES = new Map([
   ["text", "text"],
@@ -137,6 +138,16 @@ function PlanAddedColumn(
   }
 }
 
+/**
+ * The text a retyped column's new type is read from. A json string gives its characters, without the
+ * quotes of its json spelling, and a json null gives NULL.
+ */
+function PivotText(name: string, currentType: string): string {
+  return Canonical(currentType) === JSON_TYPE
+    ? `(${name} #>> '{}')`
+    : `${name}::${CAST_PIVOT_TYPE}`;
+}
+
 function PlanAlteredColumn(
   target: string,
   column: ColumnPlan,
@@ -156,7 +167,7 @@ function PlanAlteredColumn(
   out.statements.push(
     AlterTable(
       target,
-      `ALTER COLUMN ${name} TYPE ${column.type} USING (${name}::${CAST_PIVOT_TYPE}::${column.type})`,
+      `ALTER COLUMN ${name} TYPE ${column.type} USING (${PivotText(name, current.type)}::${column.type})`,
     ),
   );
 }
