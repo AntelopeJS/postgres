@@ -107,6 +107,8 @@ function OrderByClause(relation: Relation): string | undefined {
 }
 
 const BOUND_PARAMETER = /\$\d/;
+/** A quoted name or literal, whose text may itself read as a parameter. */
+const QUOTED = /"(?:[^"]|"")*"|'(?:[^']|'')*'/g;
 
 /**
  * Takes the order terms off the relation, spelled exactly as the clause spells them.
@@ -128,7 +130,7 @@ const BOUND_PARAMETER = /\$\d/;
 export function AbsorbOrder(relation: Relation): string | undefined {
   const terms = OrderTerms(relation);
   assert(
-    terms === undefined || !BOUND_PARAMETER.test(terms),
+    terms === undefined || !BOUND_PARAMETER.test(terms.replace(QUOTED, "")),
     "An order term must carry no bound parameter, since absorbing an aggregate discards it",
   );
   relation.orderBy = [];
