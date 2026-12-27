@@ -158,7 +158,10 @@ export async function Connect(options?: Options) {
   } catch (err) {
     await created.end();
     if (err instanceof Error && (await ToleratesConnectFailure())) {
-      connectFailure = DescribeConnectFailure(err, resolved.url);
+      connectFailure = DescribeConnectFailure(
+        err,
+        resolved.pool.connectionString ?? resolved.url,
+      );
       Logger.Warn(STARTED_UNCONNECTED, connectFailure);
       return;
     }
