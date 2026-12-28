@@ -28,7 +28,9 @@ export async function Received<T>(
           return undefined;
         }
         return query<QueryResultRow>(text, values).then((result) => {
-          results.push(JSON.stringify(result.rows));
+          for (const each of [result].flat()) {
+            results.push(JSON.stringify(each.rows));
+          }
           return result;
         });
       },
