@@ -178,6 +178,7 @@ Each consumer reaches the catalog through a connection on its own module entry. 
 
 - Every profile runs in one `READ ONLY` transaction, whatever the connected role may write. Each measure has a 5 s statement timeout and a 1 s lock timeout.
 - A measure that times out answers `{ status: "timeout" }`, and the rest of the profile stands.
+- Unless `query_timeout` is set, a profile sends its measures without waiting for each answer, and each measure gives back its locks when it ends. A migration need not wait for the whole profile, and the relation can change between two of its measures.
 - A table, partitioned table or materialized view estimated above one million rows is sampled with `TABLESAMPLE SYSTEM`. Any other relation above that size, such as a view, is read up to its first 100,000 rows.
 - Calls run one at a time.
 
