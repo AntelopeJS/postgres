@@ -10,13 +10,13 @@ importers:
     dependencies:
       '@antelopejs/interface-core':
         specifier: ~0.5.0
-        version: 0.5.6
+        version: 0.5.7
       '@antelopejs/interface-database':
-        specifier: ~0.4.7
-        version: 0.4.8(@antelopejs/interface-core@0.5.6)
+        specifier: ~0.5.0
+        version: 0.5.0(@antelopejs/interface-core@0.5.7)
       '@antelopejs/interface-database-catalog':
-        specifier: ~0.1.1
-        version: 0.1.2(@antelopejs/interface-core@0.5.6)
+        specifier: ~0.2.0
+        version: 0.2.0(@antelopejs/interface-core@0.5.7)
       pg:
         specifier: ^8.23.0
         version: 8.23.1
@@ -26,10 +26,10 @@ importers:
     devDependencies:
       '@antelopejs/core':
         specifier: ~1.27.0
-        version: 1.27.1(mocha@12.0.3)
+        version: 1.27.2(mocha@12.0.3)
       '@antelopejs/interface-database-decorators':
-        specifier: ~0.6.0
-        version: 0.6.1(@antelopejs/interface-api@0.4.0(@antelopejs/interface-core@0.5.6))(@antelopejs/interface-core@0.5.6)(@antelopejs/interface-database@0.4.8(@antelopejs/interface-core@0.5.6))
+        specifier: ~0.7.0
+        version: 0.7.0(@antelopejs/interface-api@0.5.0(@antelopejs/interface-core@0.5.7))(@antelopejs/interface-core@0.5.7)(@antelopejs/interface-database@0.5.0(@antelopejs/interface-core@0.5.7))
       '@antelopejs/tooling-configs':
         specifier: ~0.13.0
         version: 0.13.0(eslint-plugin-perfectionist@5.14.0(eslint@10.10.0(jiti@2.7.0))(typescript@5.9.3))(knip@6.58.0)(oxfmt@0.84.0)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))
@@ -90,8 +90,8 @@ importers:
 
 packages:
 
-  '@antelopejs/core@1.27.1':
-    resolution: {integrity: sha512-GlpgXhcWE9LWaSZ5y93DQ/qnY3kse83CpfSo7fU51PUOxQVJMQ8Wn/6Qykl/rPanvHO5svwzdx3Jf0PpXd+seA==}
+  '@antelopejs/core@1.27.2':
+    resolution: {integrity: sha512-dYQVWuZLlcHekRMwIuGBZwGwvawxG9VKe9c5/R40xwPjR3BQtPbzUMj9n+wKKRxqUKltMCRDGOMQ2gFdDptuHw==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -100,30 +100,32 @@ packages:
       mocha:
         optional: true
 
-  '@antelopejs/interface-api@0.4.0':
-    resolution: {integrity: sha512-bjUzzGUuyMhRF8T0MDllVz3E4lREVvcxJxaICJWSUbPGOIGn+eb/OJZryUcVcgyEigq8/s+whXhZM1fMMzMzOA==}
+  '@antelopejs/interface-api@0.5.0':
+    resolution: {integrity: sha512-0scKCZUS0WdfLOlmkltL5fE9SFP6yi96dZFHEs8RC/KxHQVIGdCwMQh0IVTyoWL9FpZHmXEpuYtQ+hnHRztD5g==}
+    engines: {node: '>=24'}
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
 
-  '@antelopejs/interface-core@0.5.6':
-    resolution: {integrity: sha512-8AENwEI6bNuakjwOBZ/kPtE5DV5moPs7LXiencNY/UKnhi0ZPWQIlSUHfc4phNVHIA+4uH5R1FVPIcS7uf0rJg==}
+  '@antelopejs/interface-core@0.5.7':
+    resolution: {integrity: sha512-XToS1Q8kbtX/c9REh9ggL6XLeZtDkkVerIddE7jkKU5KOnLuyHtDeC3nECeiRf5qjgqlR6kfbbVqsC4hWeGH6A==}
     engines: {node: '>=24'}
 
-  '@antelopejs/interface-database-catalog@0.1.2':
-    resolution: {integrity: sha512-XQEX7YQfmSH4PxCyD/5kTWkHJVXg8YHgRTs9sskqmHDo+HmoAnA85PkWhTFI/UNatrH6Rf6/JichrjmTEAfoYw==}
+  '@antelopejs/interface-database-catalog@0.2.0':
+    resolution: {integrity: sha512-oEmCVfjDhlXAZPBtCPeb2lMgdgTvTCTFNkw00BaPya+puNICGAXsip7bp3vd5Aewr6YMjFKHXsEeOIvJhrPW5A==}
+    engines: {node: '>=24'}
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.0
 
-  '@antelopejs/interface-database-decorators@0.6.1':
-    resolution: {integrity: sha512-0x2nb/QRY/olDk0bTPHA3gUjKuPeGcG7zsOKSWx5UDfpN24hamGUj9qmAMMLttas5tPm17zsavzfEoNDE604EQ==}
+  '@antelopejs/interface-database-decorators@0.7.0':
+    resolution: {integrity: sha512-gvGW6vEBp52831nJeM9dBQrC0cri9EbPSnOQpn8aQ9qeIpLcZgIW8e3YeTqSWhONu7mtMGWg3x8jOw7AE7G/zQ==}
     engines: {node: '>=24'}
     peerDependencies:
-      '@antelopejs/interface-api': ~0.4.0
+      '@antelopejs/interface-api': ~0.5.0
       '@antelopejs/interface-core': ~0.5.1
-      '@antelopejs/interface-database': ~0.4.1
+      '@antelopejs/interface-database': ~0.5.0
 
-  '@antelopejs/interface-database@0.4.8':
-    resolution: {integrity: sha512-TvdIvsUpZKn6RfkIE0b6Q2Fi+sQPkLi8OhjjGm/fpos1mm3hqKfiSumF1euxe0MTD8PzvT7sM/EEg5LgG27ygA==}
+  '@antelopejs/interface-database@0.5.0':
+    resolution: {integrity: sha512-wgl5GgDILH7feMrvVIRN7HxVp/zSf2Me8m5i3uCjKaRZyUH7B3n0QKqVnIdqyFt0drFqvqYJQF18qsxshPapLQ==}
     engines: {node: '>=24'}
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
@@ -1495,10 +1497,6 @@ packages:
     resolution: {integrity: sha512-9IkYqtX3YHPCzoVg1Py+o9057a3i0fp7S530UWokCSaFVTc7CwXPRiOjRjBQQ18ZCNafx78YfnG+HALxtVmOGA==}
     engines: {node: '>=10.0.0'}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
-    engines: {node: '>= 8'}
-
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
@@ -2069,8 +2067,8 @@ packages:
     resolution: {integrity: sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==}
     engines: {node: 18 || 20 || >=22}
 
-  minimatch@11.0.27:
-    resolution: {integrity: sha512-HQaSFmoT5Cy7s1cXEk2XeYHHywac41rzs7TKboATQgUyaXmgEt+V+MEBknUdMkDTSaEdjUm4UPmOCrWUafR9/Q==}
+  minimatch@11.0.28:
+    resolution: {integrity: sha512-jtXG/cRrI1RoEbBqbbMYLA/+rXk52vFbsbo5wW4+YnBnUwhQHbVT0/mPgdfwTlKq2m2MGRrWKELY/UomAaL0VQ==}
     engines: {node: 20 || >=22}
 
   minipass@3.3.6:
@@ -2803,9 +2801,9 @@ packages:
 
 snapshots:
 
-  '@antelopejs/core@1.27.1(mocha@12.0.3)':
+  '@antelopejs/core@1.27.2(mocha@12.0.3)':
     dependencies:
-      '@antelopejs/interface-core': 0.5.6
+      '@antelopejs/interface-core': 0.5.7
       '@clack/prompts': 1.9.0
       '@types/proper-lockfile': 4.1.4
       commander: 13.1.0
@@ -2821,29 +2819,29 @@ snapshots:
     optionalDependencies:
       mocha: 12.0.3
 
-  '@antelopejs/interface-api@0.4.0(@antelopejs/interface-core@0.5.6)':
+  '@antelopejs/interface-api@0.5.0(@antelopejs/interface-core@0.5.7)':
     dependencies:
-      '@antelopejs/interface-core': 0.5.6
+      '@antelopejs/interface-core': 0.5.7
 
-  '@antelopejs/interface-core@0.5.6':
+  '@antelopejs/interface-core@0.5.7':
     dependencies:
       reflect-metadata: 0.2.2
 
-  '@antelopejs/interface-database-catalog@0.1.2(@antelopejs/interface-core@0.5.6)':
+  '@antelopejs/interface-database-catalog@0.2.0(@antelopejs/interface-core@0.5.7)':
     dependencies:
-      '@antelopejs/interface-core': 0.5.6
+      '@antelopejs/interface-core': 0.5.7
 
-  '@antelopejs/interface-database-decorators@0.6.1(@antelopejs/interface-api@0.4.0(@antelopejs/interface-core@0.5.6))(@antelopejs/interface-core@0.5.6)(@antelopejs/interface-database@0.4.8(@antelopejs/interface-core@0.5.6))':
+  '@antelopejs/interface-database-decorators@0.7.0(@antelopejs/interface-api@0.5.0(@antelopejs/interface-core@0.5.7))(@antelopejs/interface-core@0.5.7)(@antelopejs/interface-database@0.5.0(@antelopejs/interface-core@0.5.7))':
     dependencies:
-      '@antelopejs/interface-api': 0.4.0(@antelopejs/interface-core@0.5.6)
-      '@antelopejs/interface-core': 0.5.6
-      '@antelopejs/interface-database': 0.4.8(@antelopejs/interface-core@0.5.6)
+      '@antelopejs/interface-api': 0.5.0(@antelopejs/interface-core@0.5.7)
+      '@antelopejs/interface-core': 0.5.7
+      '@antelopejs/interface-database': 0.5.0(@antelopejs/interface-core@0.5.7)
       randomstring: 1.3.5
       reflect-metadata: 0.2.2
 
-  '@antelopejs/interface-database@0.4.8(@antelopejs/interface-core@0.5.6)':
+  '@antelopejs/interface-database@0.5.0(@antelopejs/interface-core@0.5.7)':
     dependencies:
-      '@antelopejs/interface-core': 0.5.6
+      '@antelopejs/interface-core': 0.5.7
 
   '@antelopejs/tooling-configs@0.13.0(eslint-plugin-perfectionist@5.14.0(eslint@10.10.0(jiti@2.7.0))(typescript@5.9.3))(knip@6.58.0)(oxfmt@0.84.0)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))':
     dependencies:
@@ -2935,7 +2933,7 @@ snapshots:
     dependencies:
       '@eslint/object-schema': 3.0.5
       debug: 4.4.3(supports-color@8.1.1)
-      minimatch: 11.0.27
+      minimatch: 11.0.28
     transitivePeerDependencies:
       - supports-color
 
@@ -3581,7 +3579,7 @@ snapshots:
       '@typescript-eslint/types': 8.74.0
       '@typescript-eslint/visitor-keys': 8.74.0
       debug: 4.4.3(supports-color@8.1.1)
-      minimatch: 11.0.27
+      minimatch: 11.0.28
       semver: 7.8.6
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@5.9.3)
@@ -3926,12 +3924,6 @@ snapshots:
       nan: 2.30.0
     optional: true
 
-  cross-spawn@7.0.6:
-    dependencies:
-      path-key: 3.1.1
-      shebang-command: 2.0.0
-      which: 2.0.2
-
   cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
@@ -4105,7 +4097,7 @@ snapshots:
 
   execa@8.0.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       get-stream: 8.0.1
       human-signals: 5.0.0
       is-stream: 3.0.0
@@ -4240,7 +4232,7 @@ snapshots:
 
   glob@15.0.15:
     dependencies:
-      minimatch: 11.0.27
+      minimatch: 11.0.28
       path-scurry: 4.1.6
 
   globster@1.0.2:
@@ -4478,7 +4470,7 @@ snapshots:
     dependencies:
       brace-expansion: 5.1.6
 
-  minimatch@11.0.27:
+  minimatch@11.0.28:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.13
       brace-expansion: 5.1.6
