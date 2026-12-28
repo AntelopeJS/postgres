@@ -1,16 +1,16 @@
-import assert from "node:assert";
-
+import { AsJson } from "./readings";
 import { QuoteIdentifier } from "./sql";
 import { WRITE_STAGES } from "./writes";
 import type { QueryStage } from "./utils";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
-import { OPAQUE, type SqlType } from "./types";
 import { CompileExpression } from "./expression";
 import { ApplyStages, CompileRelation, PIPELINE_STAGES } from "./pipeline";
+import { DocumentReader, LoggedRowReader, type SideReader } from "./logged-row";
 import {
   CurrentValue,
   LoggedRelation,
+  OUTPUT_COLUMN,
   type Relation,
   type TableOrigin,
 } from "./relation";
@@ -27,8 +27,9 @@ const LOGGED_ROW = `${QuoteIdentifier(SIDE_ALIAS)}.${ROW_COLUMN}`;
 
 const MATCHES_EVERYTHING = "TRUE";
 
-export const DOC_KEY = "doc";
-export const MATCHED_KEY = "matched";
+/** The two columns a side answers: what it delivers, and whether its row matched. */
+export const SIDE_VALUE = QuoteIdentifier(OUTPUT_COLUMN);
+export const SIDE_MATCHED = QuoteIdentifier("matched");
 
 /**
  * The stages a feed accepts before `changes()`, chosen by meaning rather than by what compiles.
@@ -59,10 +60,21 @@ const ACCEPTED = new Set(FEED_STAGES);
  * than the compilation that may be repeated.
  */
 export interface FeedPlan {
+  readonly documents: FeedForm;
+  /**
+   * The logged rows themselves, present where the stages deliver the whole row. PostgreSQL then
+   * builds no document, which is most of the cost of a poll. A batch with a row this form cannot
+   * read is asked for again as {@link FeedPlan.documents}, which reads every row.
+   */
+  readonly rows?: FeedForm;
+  readonly params: unknown[];
+}
+
+/** One way to answer the events: the two sides as SQL, and the reader of what they answer. */
+export interface FeedForm {
   readonly oldSide: string;
   readonly newSide: string;
-  readonly params: unknown[];
-  readonly type: SqlType;
+  readonly reader: SideReader;
 }
 
 /**
@@ -100,19 +112,14 @@ function SideFrom(column: string): string {
 }
 
 /**
- * One side's select list: the document it projects beside whether it matched, as one jsonb value.
+ * One side over its one row: the value it delivers beside whether that row matched.
  * The `where` list is read as a boolean here and emptied from the relation.
  */
-function Side(folded: Relation): Relation {
-  const document = CurrentValue(folded);
-  return {
-    ...folded,
-    where: [],
-    projection: {
-      sql: `jsonb_build_object('${DOC_KEY}', ${document.sql}, '${MATCHED_KEY}', ${Matches(folded.where)})`,
-      type: OPAQUE,
-    },
-  };
+function Side(folded: Relation, value: string): string {
+  return Render(
+    { ...folded, where: [] },
+    `${value} AS ${SIDE_VALUE}, ${Matches(folded.where)} AS ${SIDE_MATCHED}`,
+  );
 }
 
 /**
@@ -155,8 +162,8 @@ function CompileSide(
  * where one of them no longer matches, which is what lets a consumer see what a row looked like
  * before it left the filter.
  *
- * A feed always ends in a projection, so the row-mode select list — and `RequireOrigin`'s internal
- * assertion behind it — is never reached. That is asserted rather than relied upon.
+ * Each side names its own select list, so the row-mode one is never reached. Stages that project
+ * nothing deliver the row's own document, so the plan then also offers the row in its place.
  */
 export function CompileFeed(
   stages: QueryStage[],
@@ -170,17 +177,22 @@ export function CompileFeed(
     relation: CompileRelation,
   });
   const accepted = Accepted(stages);
-  const folded = [oldRow, newRow].map((column) =>
-    CompileSide(accepted, origin, context, column),
-  );
-  const sides = folded.map(Side);
-  for (const side of sides) {
-    assert(side.projection, "A change feed's side must project a document");
-  }
+  const old = CompileSide(accepted, origin, context, oldRow);
+  const next = CompileSide(accepted, origin, context, newRow);
+  const { type } = CurrentValue(old);
   return {
-    oldSide: Render(sides[0]),
-    newSide: Render(sides[1]),
+    documents: {
+      oldSide: Side(old, AsJson(CurrentValue(old)).sql),
+      newSide: Side(next, AsJson(CurrentValue(next)).sql),
+      reader: DocumentReader(type),
+    },
+    rows: old.projection
+      ? undefined
+      : {
+          oldSide: Side(old, LOGGED_ROW),
+          newSide: Side(next, LOGGED_ROW),
+          reader: LoggedRowReader(origin.model, type),
+        },
     params: context.params.all(),
-    type: CurrentValue(folded[0]).type,
   };
 }

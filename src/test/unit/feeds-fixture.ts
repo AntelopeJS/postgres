@@ -6,9 +6,9 @@ import {
   CloseOneFeed,
   type FeedEnvironment,
   type FeedReader,
-  type LoggedEvent,
   ReadFeedEvents,
 } from "../../implementations/database/feeds";
+import type { LoggedEvent } from "../../implementations/database/feed-poll";
 
 /**
  * A feed that never opens against a live schema, driven entirely through the reader seam.
