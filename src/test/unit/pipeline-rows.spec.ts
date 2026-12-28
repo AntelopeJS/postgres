@@ -2,6 +2,7 @@ import { expect } from "chai";
 import assert from "node:assert";
 
 import {
+  CurrentValue,
   type Relation,
   SetProjection,
 } from "../../implementations/database/relation";
@@ -17,13 +18,11 @@ import {
 } from "../../implementations/database/types";
 import {
   Apply,
-  DOCUMENT,
   FROM_TABLE,
   NewTable,
   Occurrences,
   OTHER_TABLE,
   Other,
-  PeopleDocument,
   type Person,
   ProductDocument,
   ReadParamLedger,
@@ -233,15 +232,49 @@ const UNION_SELECTS = 2;
 
 const PRODUCT_DOCUMENT = ProductDocument("t1");
 
+/** One side's columns, up to the overflow: the texts both tables hold, then what `rest` adds. */
+function SideOf(alias: string, rest: string): string {
+  return (
+    `SELECT ("${alias}"."_id")::text COLLATE "default" AS "f0",` +
+    ` (NULLIF("${alias}"."_instance", ''))::text COLLATE "default" AS "f1",` +
+    ` ("${alias}"."name")::text COLLATE "default" AS "f2", ${rest},` +
+    ` COALESCE("${alias}"."_extra", '{}'::jsonb) AS "rest"`
+  );
+}
+
+function PeopleSide(alias: string): string {
+  return (
+    `"${alias}"."age" AS "f3", "${alias}"."isActive" AS "f4",` +
+    ` "${alias}"."joined" AS "f5", "${alias}"."meta" AS "f6"`
+  );
+}
+
+const PRODUCT_SIDE =
+  `NULL::double precision AS "f3", NULL::boolean AS "f4",` +
+  ` NULL::timestamptz AS "f5", NULL::jsonb AS "f6", "t1"."price" AS "f7"`;
+
+/** The document of a union's row, built over the columns its two sides fill. */
+function UnionDocument(scalars: string): string {
+  return (
+    `(jsonb_strip_nulls(jsonb_build_object('_id', "t2"."f0", '_instance', "t2"."f1",` +
+    ` 'name', "t2"."f2", 'age', "t2"."f3", 'isActive', "t2"."f4",` +
+    ` 'joined', "t2"."f5"${scalars}))` +
+    ` || (CASE WHEN "t2"."f6" IS NULL THEN '{}'::jsonb` +
+    ` ELSE jsonb_build_object('meta', "t2"."f6") END) || "t2"."rest")`
+  );
+}
+
 const PLAIN_UNION =
-  `SELECT "t2"."value" AS "value" FROM ((SELECT ${DOCUMENT}` +
-  ` AS "value" ${FROM_TABLE}) UNION ALL (SELECT ${PRODUCT_DOCUMENT}` +
-  ` AS "value" ${RIGHT_SOURCE} WHERE ("t1"."_instance" = ($1::text)))) AS "t2"`;
+  `SELECT ${UnionDocument(`, 'price', "t2"."f7"`)} AS "value" FROM ((` +
+  SideOf("t0", `${PeopleSide("t0")}, NULL::double precision AS "f7"`) +
+  ` ${FROM_TABLE}) UNION ALL (${SideOf("t1", PRODUCT_SIDE)}` +
+  ` ${RIGHT_SOURCE} WHERE ("t1"."_instance" = ($1::text)))) AS "t2"`;
 
 const SELF_UNION =
-  `SELECT "t2"."value" AS "value" FROM ((SELECT ${DOCUMENT}` +
-  ` AS "value" ${FROM_TABLE} WHERE (("t0"."age" > ($1::double precision))))` +
-  ` UNION ALL (SELECT ${PeopleDocument("t1")} AS "value" FROM ${TABLE} AS "t1"` +
+  `SELECT ${UnionDocument("")} AS "value" FROM ((` +
+  SideOf("t0", PeopleSide("t0")) +
+  ` ${FROM_TABLE} WHERE (("t0"."age" > ($1::double precision))))` +
+  ` UNION ALL (${SideOf("t1", PeopleSide("t1"))} FROM ${TABLE} AS "t1"` +
   ` WHERE ("t1"."_instance" = ($2::text))` +
   ` AND (("t1"."age" > ($3::double precision))))) AS "t2"`;
 
@@ -286,9 +319,7 @@ const WIDENED_KEYS = [
 ];
 
 function UnionKeyTypes(relation: Relation): KeyTypes {
-  const projection = relation.projection;
-  assert(projection, "a union must leave a projection behind");
-  const keyTypes = KeyTypesOf(projection.type);
+  const keyTypes = KeyTypesOf(CurrentValue(relation).type);
   assert(keyTypes, "a union of two documents must stay shaped");
   return keyTypes;
 }
@@ -330,9 +361,9 @@ describe("the union stage", () => {
     expect(context.params.all()).to.deep.equal([""]);
   });
 
-  it("materializes a row-mode side through toJson rather than wrapping it", () => {
+  it("selects the columns of a row-mode side rather than building its document", () => {
     const { relation } = Apply(Root().union(Other()));
-    expect(relation.from).to.contain("jsonb_strip_nulls(jsonb_build_object(");
+    expect(relation.from).not.to.contain("jsonb_build_object(");
     expect(relation.from).to.contain(`${FROM_TABLE})`);
     expect(Occurrences(relation.from, "SELECT")).to.equal(UNION_SELECTS);
   });
@@ -427,26 +458,53 @@ describe("the union stage", () => {
     const { relation } = Apply(Root().union(Other()));
     expect(relation.single).to.equal(false);
     expect(relation.origin).to.equal(undefined);
-    expect(relation.projection?.sql).to.equal('"t2"."value"');
+    expect(relation.projection).to.equal(undefined);
   });
 
-  it("wraps a following count, since the union is already a projection", () => {
+  it("absorbs a following count into the select over both sides", () => {
     const { relation } = Apply(Root().union(Other()).count());
-    expect(relation.alias).to.equal("t3");
+    expect(relation.alias).to.equal("t2");
     expect(relation.from).to.contain("UNION ALL");
     expect(relation.projection?.sql).to.contain("count(*)");
     expect(relation.single).to.equal(true);
   });
 
-  it("wraps a following filter, which then reads the union's own column", () => {
+  it("absorbs a following filter, which reads the column unless the overflow holds the key", () => {
     const sql = Sql(
       Root()
         .union(Other())
         .cast<Person>()
         .filter((doc) => doc.key("age").gt(25)),
     );
-    expect(sql).to.contain(`"t3"."value" -> 'age'`);
+    expect(sql).to.contain(
+      `(CASE WHEN ("t2"."rest" -> 'age') IS NULL THEN ((CASE WHEN abs("t2"."f3")`,
+    );
     expect(Occurrences(sql, "UNION ALL")).to.equal(1);
+  });
+
+  it("builds no document for a stage that reads one key of each row", () => {
+    const people = () => Root().union(Root());
+    const reads = [
+      people().sum("age"),
+      people().max("joined"),
+      people().count("name"),
+      people().distinct("name"),
+      people().union(Root()).sum("age"),
+      people()
+        .filter((doc) => doc.key("age").gt(25))
+        .count(),
+    ];
+    for (const read of reads) {
+      expect(Sql(read)).not.to.contain("jsonb_build_object(");
+    }
+  });
+
+  it("builds the documents of a sorted page above its bound", () => {
+    const sql = Sql(Root().union(Root()).orderBy("name").slice(0, 2));
+    const [document, page] = sql.split(" FROM (SELECT ");
+    expect(document).to.contain("jsonb_build_object(");
+    expect(page).to.contain("ORDER BY").and.to.contain("LIMIT");
+    expect(page).not.to.contain("jsonb_build_object(");
   });
 
   it("chains, nesting one union inside the next", () => {

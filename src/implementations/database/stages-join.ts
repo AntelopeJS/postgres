@@ -110,7 +110,7 @@ function Condition(
 
 /**
  * The source the mapper reads the right row through, wrapped only where a missed row is possible.
- * A value-mode right needs no wrapper: its projected column is genuinely NULL on a miss.
+ * A right without an origin needs no wrapper: the value or the document it yields is NULL on a miss.
  */
 function MapperSource(right: Relation, flavour: JoinFlavour): RowSource {
   if (!flavour.nullable || !right.origin) {
