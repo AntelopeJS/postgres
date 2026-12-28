@@ -31,6 +31,7 @@ type ClientSource = () => Promise<CursorClient>;
  * destroys the client when `destroy` is true.
  */
 export interface CursorClient {
+  pipeline: boolean;
   query(text: string, values?: unknown[]): Promise<{ rows: ResultRow[] }>;
   release(destroy?: boolean): void;
 }
@@ -53,12 +54,9 @@ export interface CursorClient {
  * no server. This module's failures are leaked pool clients rather than wrong answers, which no
  * conformance assertion can see.
  *
- * **Opening is the one path that can fail while holding a client, and it rolls back before it
- * releases.** A `DECLARE` that is refused leaves the transaction aborted, and a client handed back
- * that way fails the *next unrelated query* with `25P02`, in another suite, naming nothing about the
- * cursor that broke it — one `ROLLBACK` recovers it completely. A throw on the `BEGIN` itself
- * started no transaction and releases without one, and a request that never compiled acquires
- * nothing at all.
+ * **A failed open rolls back before it releases.** A client handed back in an aborted transaction
+ * fails the *next unrelated query* with `25P02`, naming nothing about the cursor that broke it. A
+ * request that never compiled acquires nothing at all.
  */
 export interface CursorRequest {
   readonly sql: string;
@@ -86,6 +84,7 @@ interface OpenCursor {
   readonly client: CursorClient;
   readonly decode: RowDecoder;
   isDrained: boolean;
+  first?: { rows: ResultRow[] };
   timer?: NodeJS.Timeout;
 }
 
@@ -258,27 +257,32 @@ async function Discard(client: CursorClient, ending: string): Promise<void> {
   await Quietly(() => client.release(hasFailed));
 }
 
-/** Takes a client, opens the transaction and declares the cursor on it. */
-async function Declare(request: CursorRequest): Promise<OpenCursor> {
-  const acquire = request.acquire ?? AcquireClient;
-  const client = await acquire();
+/**
+ * Opens the cursor and its first batch in one round trip and one `query_timeout`, throwing the
+ * first error. Pipelining ends once all three answered. `pg-native` (it has `native`) is not
+ * pipelined: it drops SQLSTATEs.
+ */
+async function Declare(
+  request: CursorRequest,
+  batchSize: number,
+): Promise<OpenCursor> {
+  const client: CursorClient = await (request.acquire ?? AcquireClient)();
+  client.pipeline = !("native" in client);
+  const sent = [
+    client.query(BEGIN),
+    client.query(DeclareStatement(request.sql), request.params),
+    client.query(FetchStatement(batchSize)),
+  ];
   try {
-    await client.query(BEGIN);
+    const [, , first] = await Promise.all(sent);
+    client.pipeline = false;
+    return { client, decode: request.decode, isDrained: false, first };
   } catch (err) {
-    await Quietly(() => client.release());
-    throw err;
-  }
-  try {
-    await client.query(DeclareStatement(request.sql), request.params);
-  } catch (err) {
+    await Promise.allSettled(sent);
+    client.pipeline = false;
     await Discard(client, ROLLBACK);
     throw err;
   }
-  return {
-    client,
-    decode: request.decode,
-    isDrained: false,
-  };
 }
 
 function ClearReaper(cursor: OpenCursor) {
@@ -350,12 +354,14 @@ function ArmReaper(
   state.idleTimeoutMs = idleTimeoutMs;
 }
 
-/** One round trip; a batch shorter than the count asked for is the end of the cursor. */
+/** At most one round trip; a batch shorter than the count asked for is the end of the cursor. */
 async function FetchBatch(
   cursor: OpenCursor,
   batchSize: number,
 ): Promise<unknown[]> {
-  const fetched = await cursor.client.query(FetchStatement(batchSize));
+  const fetched =
+    cursor.first ?? (await cursor.client.query(FetchStatement(batchSize)));
+  cursor.first = undefined;
   cursor.isDrained = fetched.rows.length < batchSize;
   return cursor.decode(fetched.rows);
 }
@@ -378,10 +384,11 @@ async function Fetched(
 async function Opened(
   state: CursorState,
   open: CursorOpener,
+  batchSize: number,
 ): Promise<OpenCursor> {
   state.isOpening = true;
   try {
-    return await Declare(await open());
+    return await Declare(await open(), batchSize);
   } finally {
     state.isOpening = false;
   }
@@ -391,12 +398,13 @@ async function Established(
   reqId: number,
   state: CursorState,
   open: CursorOpener,
+  batchSize: number,
 ): Promise<OpenCursor> {
   if (state.cursor) {
     return state.cursor;
   }
   try {
-    const cursor = await Opened(state, open);
+    const cursor = await Opened(state, open, batchSize);
     state.cursor = cursor;
     return cursor;
   } catch (err) {
@@ -420,7 +428,7 @@ async function Advance(
   if (state.isClosing) {
     return Done();
   }
-  const cursor = await Established(reqId, state, open);
+  const cursor = await Established(reqId, state, open, options.cursorBatchSize);
   ClearReaper(cursor);
   const batch = cursor.isDrained
     ? Done()

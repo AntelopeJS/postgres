@@ -51,20 +51,18 @@ describe("the cursor registry", () => {
     const open = Requesting(log, [], DECLARE);
     const err = await Rejection(Read(reqId, open));
     expect(err.message).to.equal(STUB_FAILURE);
-    expect(log.statements).to.deep.equal([BEGIN, DECLARE, ROLLBACK, RELEASE]);
+    expect(log.statements).to.deep.equal([
+      BEGIN,
+      DECLARE,
+      FETCH,
+      ROLLBACK,
+      RELEASE,
+    ]);
+    expect(log.pipelined).to.deep.equal([true, true, true, false, false]);
     expect(log.releases).to.equal(1);
     expect(CountOpenCursors()).to.equal(baseline);
     expect(await Read(reqId, open)).to.deep.equal([]);
     expect(log.acquires).to.equal(1);
-  });
-
-  it("releases without rolling back when the BEGIN itself is refused", async () => {
-    const log = Recorder();
-    const open = Requesting(log, [], BEGIN);
-    await Rejection(Read(NextReqId(), open));
-    expect(log.statements).to.deep.equal([BEGIN, RELEASE]);
-    expect(log.releases).to.equal(1);
-    expect(CountOpenCursors()).to.equal(baseline);
   });
 
   it("acquires nothing when the statement never compiled", async () => {
@@ -404,5 +402,47 @@ describe("the cursor registry", () => {
     expect(checkedOutAtEnd).to.equal(0);
     expect(releasesAtEnd).to.equal(1);
     expect(await ending).to.deep.equal([]);
+  });
+});
+
+describe("the cursor registry", () => {
+  GuardTheRegistry();
+
+  it("rolls back and releases when the BEGIN itself is refused", async () => {
+    const log = Recorder();
+    const open = Requesting(log, [], BEGIN);
+    await Rejection(Read(NextReqId(), open));
+    expect(log.statements).to.deep.equal([
+      BEGIN,
+      DECLARE,
+      FETCH,
+      ROLLBACK,
+      RELEASE,
+    ]);
+    expect(log.releases).to.equal(1);
+    expect(CountOpenCursors()).to.equal(baseline);
+  });
+
+  it("sends the DECLARE and the first FETCH before the BEGIN is answered, and stops pipelining once all three have, where awaiting each statement costs three round trips", async () => {
+    const log = Recorder();
+    log.holdsStatement = BEGIN;
+    const reqId = NextReqId();
+    const read = Read(reqId, Requesting(log, [Rows(1, 2, 3)]));
+    const resume = await WhenHeld(log);
+    const sentBeforeBegin = [...log.statements];
+    const pipelinedBeforeBegin = [...log.pipelined];
+    resume();
+    expect(await read).to.deep.equal([1, 2, 3]);
+    expect(sentBeforeBegin).to.deep.equal([BEGIN, DECLARE, FETCH]);
+    expect(pipelinedBeforeBegin).to.deep.equal([true, true, true]);
+    await CloseOneCursor(reqId);
+    expect(log.statements).to.deep.equal([
+      BEGIN,
+      DECLARE,
+      FETCH,
+      CLOSE_AND_ROLLBACK,
+      RELEASE,
+    ]);
+    expect(log.pipelined).to.deep.equal([true, true, true, false, false]);
   });
 });

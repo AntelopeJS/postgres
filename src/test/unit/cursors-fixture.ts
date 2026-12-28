@@ -92,6 +92,7 @@ const FIRST_SPEC_REQ_ID = -1;
 export interface Recording {
   statements: string[];
   bound: unknown[][];
+  pipelined: boolean[];
   releases: number;
   acquires: number;
   whenReleased?: () => void;
@@ -102,7 +103,13 @@ export interface Recording {
 }
 
 export function Recorder(): Recording {
-  return { statements: [], bound: [], releases: 0, acquires: 0 };
+  return {
+    statements: [],
+    bound: [],
+    pipelined: [],
+    releases: 0,
+    acquires: 0,
+  };
 }
 
 /**
@@ -120,6 +127,8 @@ export function Recorder(): Recording {
  * only way to observe a teardown *while it is running*: the window between the state being marked
  * ended and its `release()` returning is one round trip wide, and every question about a client
  * still being checked out lives inside it.
+ *
+ * `pipelined` records whether the client was pipelining at each entry of the log.
  */
 export function StubClient(
   log: Recording,
@@ -127,10 +136,12 @@ export function StubClient(
   failing?: string,
 ): CursorClient {
   let isReleased = false;
-  return {
+  const client: CursorClient = {
+    pipeline: false,
     query: (sql: string, values?: unknown[]) => {
       log.statements.push(sql);
       log.bound.push(values ?? NO_VALUES);
+      log.pipelined.push(client.pipeline);
       if (sql === failing) {
         return Promise.reject(new Error(STUB_FAILURE));
       }
@@ -155,6 +166,7 @@ export function StubClient(
     release: (destroy?: boolean) => {
       log.statements.push(destroy ? DESTROY : RELEASE);
       log.bound.push(NO_VALUES);
+      log.pipelined.push(client.pipeline);
       log.releases += 1;
       if (isReleased) {
         throw new Error(DOUBLE_RELEASE);
@@ -163,6 +175,7 @@ export function StubClient(
       log.whenReleased?.();
     },
   };
+  return client;
 }
 
 export function Decode(rows: ResultRow[]): unknown[] {
