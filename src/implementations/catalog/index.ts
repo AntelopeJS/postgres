@@ -14,14 +14,13 @@ import type {
 import { IsCatalogEnabled, IsExternal } from "../../config";
 import { AssertConnected } from "../../connection";
 import {
-  DescribeRow,
+  DescribeRows,
   ReadInfo,
   ReadNamedRelationRows,
   ReadRelationRows,
   RelationName,
   Summarize,
 } from "../database/external-discovery";
-import { Sequentially } from "../database/external-measures";
 import { ProfileRelation } from "../database/external-profile";
 import { CheckColumnReference } from "../database/external-reference";
 import { SampleRelationRows } from "../database/external-rows";
@@ -54,7 +53,7 @@ export async function ListRelations(
   schemas?: string[],
 ): Promise<RelationSummary[]> {
   await Guard();
-  return Sequentially(await ReadRelationRows(schemas), Summarize);
+  return Summarize(await ReadRelationRows(schemas));
 }
 
 export async function DescribeRelations(
@@ -69,7 +68,7 @@ export async function DescribeRelations(
       `No relation ${missing.join(", ")} that the connected role can see`,
     );
   }
-  return Sequentially(rows, DescribeRow);
+  return DescribeRows(rows);
 }
 
 export async function Profile(
