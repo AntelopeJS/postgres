@@ -33,7 +33,6 @@ import type { RelationRow } from "./external-access";
 import {
   FirstRow,
   type MeasureSession,
-  Sequentially,
   ValueOf,
   WithMeasures,
 } from "./external-measures";
@@ -221,12 +220,16 @@ export async function ProfileRelation(
   return WithMeasures(async (session) => {
     const rows = await CountRows(session, plan.row, plan.estimate);
     const measured = await MeasuredRows(session, plan.source, rows);
-    const columns = await Sequentially(plan.columns, (column) =>
-      ProfileColumn(session, column, plan.source, measured, plan.roles),
-    );
-    const references = await Sequentially(plan.outgoing, (reference) =>
-      ProfileReference(session, reference),
-    );
+    const [columns, references] = await Promise.all([
+      Promise.all(
+        plan.columns.map((column) =>
+          ProfileColumn(session, column, plan.source, measured, plan.roles),
+        ),
+      ),
+      Promise.all(
+        plan.outgoing.map((reference) => ProfileReference(session, reference)),
+      ),
+    ]);
     return {
       relation: plan.relation,
       rows,
