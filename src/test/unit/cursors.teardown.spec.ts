@@ -9,11 +9,12 @@ import {
   baseline,
   BEGIN,
   CapturingTimers,
-  CLOSE,
+  CLOSE_AND_ROLLBACK,
   Count,
   DECLARE,
   DECLARE_POSITION,
   Delay,
+  DESTROY,
   FETCH,
   GuardTheRegistry,
   LAST_TIMER,
@@ -86,11 +87,26 @@ describe("the cursor registry", () => {
       BEGIN,
       DECLARE,
       FETCH,
-      CLOSE,
       ROLLBACK,
       RELEASE,
     ]);
     expect(log.releases).to.equal(1);
+    expect(CountOpenCursors()).to.equal(baseline);
+  });
+
+  it("destroys a client whose rollback failed, where a plain release lends out a session still in the transaction", async () => {
+    const log = Recorder();
+    const open = Requesting(log, [Rows(1)], CLOSE_AND_ROLLBACK);
+    const reqId = NextReqId();
+    expect(await Read(reqId, open)).to.deep.equal([1]);
+    expect(await Read(reqId, open)).to.deep.equal([]);
+    expect(log.statements).to.deep.equal([
+      BEGIN,
+      DECLARE,
+      FETCH,
+      CLOSE_AND_ROLLBACK,
+      DESTROY,
+    ]);
     expect(CountOpenCursors()).to.equal(baseline);
   });
 
@@ -205,8 +221,7 @@ describe("the cursor registry", () => {
       BEGIN,
       DECLARE,
       FETCH,
-      CLOSE,
-      ROLLBACK,
+      CLOSE_AND_ROLLBACK,
       RELEASE,
     ]);
     expect(log.releases).to.equal(1);
@@ -251,9 +266,10 @@ describe("the cursor registry", () => {
     await CloseAllCursors();
     expect(CountOpenCursors()).to.equal(0);
     expect([first.releases, second.releases]).to.deep.equal([1, 1]);
-    expect([Count(first, ROLLBACK), Count(second, ROLLBACK)]).to.deep.equal([
-      1, 1,
-    ]);
+    expect([
+      Count(first, CLOSE_AND_ROLLBACK),
+      Count(second, CLOSE_AND_ROLLBACK),
+    ]).to.deep.equal([1, 1]);
   });
 
   it("opens nothing for a read that arrives while the sweep is running", async () => {
@@ -291,7 +307,7 @@ describe("the cursor registry", () => {
     const reqId = NextReqId();
     const open = Requesting(log, [Rows(1)]);
     expect(await Read(reqId, open)).to.deep.equal([1]);
-    log.holdsStatement = CLOSE;
+    log.holdsStatement = CLOSE_AND_ROLLBACK;
     const ending = Read(reqId, open);
     const resume = await WhenHeld(log);
     expect(CountOpenCursors()).to.equal(baseline + 1);
@@ -307,7 +323,7 @@ describe("the cursor registry", () => {
     const reqId = NextReqId();
     const open = Requesting(log, [Rows(1)]);
     expect(await Read(reqId, open)).to.deep.equal([1]);
-    log.holdsStatement = CLOSE;
+    log.holdsStatement = CLOSE_AND_ROLLBACK;
     const ending = Read(reqId, open);
     const resume = await WhenHeld(log);
     let isSwept = false;
@@ -328,7 +344,7 @@ describe("the cursor registry", () => {
     const reqId = NextReqId();
     const open = Requesting(log, [Rows(1, 2, 3), Rows(4)]);
     expect(await Read(reqId, open)).to.deep.equal([1, 2, 3]);
-    log.holdsStatement = CLOSE;
+    log.holdsStatement = CLOSE_AND_ROLLBACK;
     const closing = CloseOneCursor(reqId);
     const resume = await WhenHeld(log);
     let isSwept = false;
@@ -351,7 +367,7 @@ describe("the cursor registry", () => {
     const log = Recorder();
     const reqId = NextReqId();
     const open = Requesting(log, [Rows(1, 2, 3), Rows(4)]);
-    log.holdsStatement = CLOSE;
+    log.holdsStatement = CLOSE_AND_ROLLBACK;
     expect(await Read(reqId, open, REAPING)).to.deep.equal([1, 2, 3]);
     const resume = await WhenHeld(log);
     let isSwept = false;
@@ -371,7 +387,7 @@ describe("the cursor registry", () => {
     const reqId = NextReqId();
     const open = Requesting(log, [Rows(1)]);
     expect(await Read(reqId, open)).to.deep.equal([1]);
-    log.holdsStatement = CLOSE;
+    log.holdsStatement = CLOSE_AND_ROLLBACK;
     const ending = Read(reqId, open);
     const resume = await WhenHeld(log);
     let checkedOutAtEnd = NOT_OBSERVED;

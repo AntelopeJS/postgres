@@ -32,7 +32,8 @@ export const REAPER_PROBE_MS = 987_654;
 export const BEGIN = "BEGIN";
 export const ROLLBACK = "ROLLBACK";
 export const RELEASE = "RELEASE";
-export const CLOSE = `CLOSE ${CURSOR}`;
+export const DESTROY = "DESTROY";
+export const CLOSE_AND_ROLLBACK = `CLOSE ${CURSOR}; ROLLBACK`;
 export const DECLARE = `DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${SQL}`;
 export const FETCH = `FETCH FORWARD ${BATCH_SIZE} FROM ${CURSOR}`;
 export const FETCH_PREFIX = "FETCH FORWARD";
@@ -86,7 +87,7 @@ export const REMEMBERED_ENDINGS = 1024;
  * The interface's `nextReqId` is a process-global counter that starts at 0 and shares this process
  * with the specs, so the specs count down instead — the counter can never reach a negative id.
  */
-export const FIRST_SPEC_REQ_ID = -1;
+const FIRST_SPEC_REQ_ID = -1;
 
 export interface Recording {
   statements: string[];
@@ -117,7 +118,7 @@ export function Recorder(): Recording {
  *
  * `holdsStatement` parks one named statement on the wire until the spec resolves it, which is the
  * only way to observe a teardown *while it is running*: the window between the state being marked
- * ended and its `release()` returning is two round trips wide, and every question about a client
+ * ended and its `release()` returning is one round trip wide, and every question about a client
  * still being checked out lives inside it.
  */
 export function StubClient(
@@ -151,8 +152,8 @@ export function StubClient(
         log.resumeFetch = () => resolve({ rows });
       });
     },
-    release: () => {
-      log.statements.push(RELEASE);
+    release: (destroy?: boolean) => {
+      log.statements.push(destroy ? DESTROY : RELEASE);
       log.bound.push(NO_VALUES);
       log.releases += 1;
       if (isReleased) {

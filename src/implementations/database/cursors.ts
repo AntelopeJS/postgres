@@ -6,7 +6,7 @@ import { AcquireClient, RegisterBeforeDisconnect } from "../../connection";
 const CURSOR_NAME = QuoteIdentifier("antelopejs_cursor");
 const BEGIN = "BEGIN";
 const ROLLBACK = "ROLLBACK";
-const CLOSE = `CLOSE ${CURSOR_NAME}`;
+const CLOSE_AND_ROLLBACK = `CLOSE ${CURSOR_NAME}; ${ROLLBACK}`;
 
 /** Nothing left — an empty batch, or a registry holding no cursor the sweep still has work for. */
 const EMPTY = 0;
@@ -26,10 +26,13 @@ type RowDecoder = (rows: ResultRow[]) => unknown[];
 /** Where a cursor's dedicated client comes from; production never supplies one. */
 type ClientSource = () => Promise<CursorClient>;
 
-/** What a cursor calls on its dedicated client: statements in order, then one release. */
+/**
+ * What a cursor calls on its dedicated client: statements in order, then one release, which
+ * destroys the client when `destroy` is true.
+ */
 export interface CursorClient {
   query(text: string, values?: unknown[]): Promise<{ rows: ResultRow[] }>;
-  release(): void;
+  release(destroy?: boolean): void;
 }
 
 /**
@@ -241,10 +244,18 @@ function FetchStatement(batchSize: number): string {
   return `FETCH FORWARD ${batchSize} FROM ${CURSOR_NAME}`;
 }
 
-/** Rolls the cursor's transaction off the client before the pool takes it back. */
-async function Discard(client: CursorClient): Promise<void> {
-  await Quietly(() => client.query(ROLLBACK));
-  await Quietly(() => client.release());
+/**
+ * Ends the cursor's transaction with `ending`, then gives the client back to the pool, or destroys
+ * it when `ending` failed, since its session may still be in the transaction.
+ */
+async function Discard(client: CursorClient, ending: string): Promise<void> {
+  let hasFailed = false;
+  try {
+    await client.query(ending);
+  } catch {
+    hasFailed = true;
+  }
+  await Quietly(() => client.release(hasFailed));
 }
 
 /** Takes a client, opens the transaction and declares the cursor on it. */
@@ -260,7 +271,7 @@ async function Declare(request: CursorRequest): Promise<OpenCursor> {
   try {
     await client.query(DeclareStatement(request.sql), request.params);
   } catch (err) {
-    await Discard(client);
+    await Discard(client, ROLLBACK);
     throw err;
   }
   return {
@@ -277,7 +288,11 @@ function ClearReaper(cursor: OpenCursor) {
   }
 }
 
-/** Closes the cursor, gives the client back and ends the state, whoever asked and however often. */
+/**
+ * Closes the cursor, gives the client back and ends the state, whoever asked and however often,
+ * in one round trip. After a failed `FETCH` it only rolls back, since the aborted transaction
+ * refuses `CLOSE`.
+ */
 async function Teardown(
   reqId: number,
   state: CursorState,
@@ -288,8 +303,10 @@ async function Teardown(
     return;
   }
   ClearReaper(cursor);
-  await Quietly(() => cursor.client.query(CLOSE));
-  await Discard(cursor.client);
+  await Discard(
+    cursor.client,
+    reason === FAILED ? ROLLBACK : CLOSE_AND_ROLLBACK,
+  );
   state.cursor = undefined;
   Forget(reqId);
 }
@@ -502,7 +519,7 @@ export function CloseOneCursor(reqId: number): Promise<void> {
  * the sweep latches, every read that starts while it is latched ends its cursor instead of opening
  * one, and the loop runs until nothing is left pending.
  *
- * **Pending, not live.** A state marked ended is still two round trips away from having released,
+ * **Pending, not live.** A state marked ended is still a round trip away from having released,
  * and a sweep that filtered on liveness would step straight over it and end the pool underneath a
  * checked-out client — the same hang, reached from a self-reclaim, an explicit close or a reap
  * instead of from an untouched cursor.
