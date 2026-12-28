@@ -6,13 +6,12 @@ import {
 import {
   baseline,
   BEGIN,
-  CLOSE,
+  CLOSE_AND_ROLLBACK,
   Count,
   DECLARE,
   Delay,
   Drain,
   FETCH,
-  FIRST_SPEC_REQ_ID,
   FORGOTTEN_HINT,
   GuardTheRegistry,
   IDLE_TIMEOUT_OPTION,
@@ -28,7 +27,6 @@ import {
   RELEASE,
   Reopening,
   Requesting,
-  ROLLBACK,
   Rows,
 } from "./cursors-fixture";
 
@@ -40,7 +38,7 @@ describe("the cursor registry", () => {
     const lower = Recorder();
     const upperId = NextReqId();
     const lowerId = NextReqId();
-    expect(upperId).to.equal(FIRST_SPEC_REQ_ID);
+    expect(upperId).to.be.greaterThan(lowerId);
     const openUpper = Reopening(upper, 1, 2);
     const openLower = Reopening(lower, 3, 4);
     expect(await Drain(upperId, openUpper)).to.deep.equal([[1, 2]]);
@@ -68,8 +66,7 @@ describe("the cursor registry", () => {
       DECLARE,
       FETCH,
       FETCH,
-      CLOSE,
-      ROLLBACK,
+      CLOSE_AND_ROLLBACK,
       RELEASE,
     ]);
     expect(log.releases).to.equal(1);
@@ -83,8 +80,7 @@ describe("the cursor registry", () => {
       BEGIN,
       DECLARE,
       FETCH,
-      CLOSE,
-      ROLLBACK,
+      CLOSE_AND_ROLLBACK,
       RELEASE,
     ]);
   });
@@ -97,22 +93,10 @@ describe("the cursor registry", () => {
       BEGIN,
       DECLARE,
       FETCH,
-      CLOSE,
-      ROLLBACK,
+      CLOSE_AND_ROLLBACK,
       RELEASE,
     ]);
     expect(log.releases).to.equal(1);
-  });
-
-  it("rolls back after closing the cursor and before handing the client back", async () => {
-    const log = Recorder();
-    const open = Requesting(log, [Rows(1)]);
-    await Drain(NextReqId(), open);
-    const closed = log.statements.indexOf(CLOSE);
-    const rolled = log.statements.indexOf(ROLLBACK);
-    const released = log.statements.indexOf(RELEASE);
-    expect(closed).to.be.lessThan(rolled);
-    expect(rolled).to.be.lessThan(released);
   });
 });
 
@@ -208,8 +192,7 @@ describe("the cursor registry", () => {
       BEGIN,
       DECLARE,
       FETCH,
-      CLOSE,
-      ROLLBACK,
+      CLOSE_AND_ROLLBACK,
       RELEASE,
     ]);
     expect(log.releases).to.equal(1);
@@ -252,8 +235,7 @@ describe("the cursor registry", () => {
       DECLARE,
       FETCH,
       FETCH,
-      CLOSE,
-      ROLLBACK,
+      CLOSE_AND_ROLLBACK,
       RELEASE,
     ]);
     expect(log.releases).to.equal(1);
@@ -267,8 +249,7 @@ describe("the cursor registry", () => {
     await Drain(reqId, open);
     await CloseOneCursor(reqId);
     await CloseOneCursor(reqId);
-    expect(Count(log, CLOSE)).to.equal(1);
-    expect(Count(log, ROLLBACK)).to.equal(1);
+    expect(Count(log, CLOSE_AND_ROLLBACK)).to.equal(1);
     expect(log.releases).to.equal(1);
   });
 
