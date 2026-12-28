@@ -14,6 +14,8 @@ export interface CatalogColumn {
   castType: string;
   typtype: string;
   category: string;
+  /** Whether its collation finds two different texts equal, as a case-insensitive one does. */
+  foldsText: boolean;
   /** The element type's name, for an array. */
   element: string | null;
   notNull: boolean;
@@ -72,6 +74,9 @@ const RELATION_SQL = `
 export const COLUMNS_SQL = `
   SELECT a.attrelid AS relid, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS native,
     b.typname, format_type(b.oid, NULL) AS "castType", b.typtype, b.typcategory AS category,
+    EXISTS (
+      SELECT 1 FROM pg_collation o WHERE o.oid = a.attcollation AND NOT o.collisdeterministic
+    ) AS "foldsText",
     e.typname AS element, a.attnotnull AS "notNull", a.atthasdef AS "hasDefault",
     a.attgenerated <> '' AS generated, a.attidentity AS identity,
     col_description(a.attrelid, a.attnum) AS comment,

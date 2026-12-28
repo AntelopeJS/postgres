@@ -196,6 +196,7 @@ export interface ColumnDescriptor {
   family: NativeFamily;
   native: string;
   castType: string;
+  foldsText: boolean;
   value: ValueExpression;
   lossy?: string;
   notNull: boolean;
@@ -293,6 +294,7 @@ export function Describe(
     family,
     native: column.native,
     castType: column.castType,
+    foldsText: column.foldsText,
     value: reading.value,
     lossy: reading.lossy,
     notNull: column.notNull,
@@ -331,6 +333,7 @@ export function DescribeKey(
     family,
     native: column.native,
     castType: column.castType,
+    foldsText: column.foldsText,
     value: reading.value,
     notNull: column.notNull,
     hasDefault: column.hasDefault,
@@ -478,6 +481,18 @@ export function ConversionFor(
   return CONVERSIONS[descriptor.kind.kind]?.[descriptor.family]?.(
     descriptor.castType,
   );
+}
+
+const INTEGER_FAMILIES: readonly NativeFamily[] = ["int", "int8"];
+
+/**
+ * The type whose operators compare this column. Every integer type names one, since PostgreSQL
+ * compares them with each other exactly, and an index of either side serves the comparison.
+ */
+export function OperatorsOf(descriptor: ColumnDescriptor): string {
+  return INTEGER_FAMILIES.includes(descriptor.family)
+    ? "bigint"
+    : descriptor.castType;
 }
 
 /** Whether an aggregate may read this column directly: a number read from an exact numeric type. */

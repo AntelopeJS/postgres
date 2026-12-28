@@ -19,6 +19,8 @@ export interface Compiled {
   type: SqlType;
   /** The column underneath, in its own type, where `sql` reads it converted (external relations only). */
   native?: NativeOperand;
+  /** That column where a subselect passes it on beside its value, which only an equality reads. */
+  carried?: ColumnOperand;
   /** What `sql` was assembled from, where it is a document or a list literal with a member. */
   parts?: CompiledParts;
 }
@@ -35,6 +37,13 @@ interface CompiledParts {
   rebuild: (values: Compiled[]) => Compiled;
 }
 
+/** A bare column, or a row of them for a composite key, as an equality with another column reads it. */
+export interface ColumnOperand {
+  sql: string;
+  /** The type whose operators compare it: two columns that name the same one compare bare. */
+  operators: string;
+}
+
 /**
  * A column of a relation the adapter did not create, as a comparison can use it without converting
  * it — which is what keeps the database's own indexes serving the comparison.
@@ -45,8 +54,7 @@ interface CompiledParts {
  * nothing rather than failing the statement. `numeric` says an aggregate may read the column
  * directly, which an exact type such as `numeric` or `bigint` needs to sum without drifting.
  */
-export interface NativeOperand {
-  sql: string;
+export interface NativeOperand extends ColumnOperand {
   order: string[];
   bind: (other: string, operator: string) => string;
   /** The values that `bind` compares, one per column of a composite key. */
@@ -54,6 +62,8 @@ export interface NativeOperand {
   numeric: boolean;
   /** The column's reading where it keeps the column's order, so `min` and `max` read it once. */
   ordered?: (column: string) => string;
+  /** Whether its text equals a text spelled otherwise, under the collation of the column. */
+  foldsText: boolean;
   /** The column's type as `format_type` spells it; two operands of one type compare bare. */
   type: string;
 }

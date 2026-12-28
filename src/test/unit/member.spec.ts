@@ -68,6 +68,7 @@ const STAMP: ColumnDescriptor = {
   notNull: false,
   hasDefault: false,
   generated: true,
+  foldsText: false,
   identity: "",
 };
 
