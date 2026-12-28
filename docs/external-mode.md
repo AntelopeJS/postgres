@@ -119,6 +119,8 @@ const answer = await probe({ url, timeoutMs: 5000, signal });
 The probe signs in to the host the URL names with the user name and password the URL carries, and nothing else:
 
 - A URL with a control character, no user or no host is refused as `other` before connecting: `pg` would take them from `PGUSER`, the OS user name or `PGHOST`. A password the URL lacks is never taken from `PGPASSWORD`, `PGPASSFILE` or `~/.pgpass`.
+- A URL whose host is a Unix socket, which is a path that starts with `/`, is refused as `other` before connecting, whether the host part or the `host` parameter names it. A server can sign a local socket in as the OS user of the probing process, whatever password the URL gives. The `url` of an instance can still name a socket.
+- A URL that `pg` cannot parse, such as one with a port out of range, is refused as `other`, not answered as `unreachable`: no server was asked.
 - `sslcert`, `sslkey` and `sslrootcert` are refused as `other` before connecting: the probe reads no file of the probing host. A client certificate of that host is a credential, and a read of a CA file cannot be bounded in time. Every other TLS option of the URL is kept, as the driver's pool reads it, except an `ssl` value other than `true`, `1`, `0` or `no-verify`, which `pg` fails on once the server accepts TLS: that URL is refused as `other`.
 - `timeoutMs` bounds each answer whatever the URL says: the probe sets `query_timeout`, `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` itself, and opens no replication session. The relation listing runs in a read-only transaction, so a `search_path` from the URL's `options` cannot make it write.
 

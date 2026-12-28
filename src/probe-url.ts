@@ -18,6 +18,14 @@ const NO_USER =
 const NO_HOST =
   "the URL names no host, and the probe sends credentials to no host the URL does not name";
 
+const SOCKET_HOST =
+  "the URL names a Unix socket of the probing host, where a server can sign the probe in as the probing process's own user";
+
+const UNREADABLE = "the driver cannot read the URL";
+
+/** The first character of a host `pg` connects to as the directory of a Unix socket. */
+const SOCKET_PREFIX = "/";
+
 /** A URL the probe signs in with, or why it will not. */
 export type UrlReading =
   | { kind: "refused"; message: string }
@@ -59,12 +67,25 @@ function FileRefusal(query: URLSearchParams): string | undefined {
   return query.has("sslrootcert") ? ROOT_CERTIFICATE : undefined;
 }
 
-/** Why the parsed URL would sign in with the probing process's user name or host. */
+/** Why the parsed URL would sign in with the probing process's user name, host or local identity. */
 function ParsedRefusal(url: ConnectionOptions): string | undefined {
   if (!url.user) {
     return NO_USER;
   }
-  return url.host ? undefined : NO_HOST;
+  if (!url.host) {
+    return NO_HOST;
+  }
+  return url.host.startsWith(SOCKET_PREFIX) ? SOCKET_HOST : undefined;
+}
+
+/** The URL as the driver's parser reads it, or why the parser cannot, in words that never hold the URL. */
+function Parsed(url: string): UrlReading {
+  try {
+    return { kind: "read", url: parse(url) };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return { kind: "refused", message: `${UNREADABLE}: ${reason}` };
+  }
 }
 
 /**
@@ -80,9 +101,10 @@ export function ReadUrl(url: string): UrlReading {
   if (queryRefusal) {
     return { kind: "refused", message: queryRefusal };
   }
-  const parsed = parse(url);
-  const parsedRefusal = ParsedRefusal(parsed);
-  return parsedRefusal
-    ? { kind: "refused", message: parsedRefusal }
-    : { kind: "read", url: parsed };
+  const parsed = Parsed(url);
+  if (parsed.kind === "refused") {
+    return parsed;
+  }
+  const parsedRefusal = ParsedRefusal(parsed.url);
+  return parsedRefusal ? { kind: "refused", message: parsedRefusal } : parsed;
 }
