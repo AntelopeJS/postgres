@@ -4,11 +4,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { QualifiedName } from "./identifier";
 import { AcquireClient } from "../../connection";
 
-const BEGIN = "BEGIN";
+const BEGIN_WITHOUT_TIMEOUT = "BEGIN; SET LOCAL statement_timeout = 0";
 const COMMIT = "COMMIT";
 const ROLLBACK = "ROLLBACK";
-const UNLIMITED_STATEMENT_TIMEOUT = "SET LOCAL statement_timeout = 0";
-const TRANSACTION_PROLOGUE = [BEGIN, UNLIMITED_STATEMENT_TIMEOUT];
 
 const TABLE_LOCK_NAMESPACE = "antelopejs:converge:table:";
 const TRY_TABLE_LOCKS_SQL =
@@ -76,7 +74,7 @@ export async function InTransaction<T>(
   const client = await AcquireClient();
   let result: T;
   try {
-    await RunEach(client, schemaName, TRANSACTION_PROLOGUE);
+    await RunEach(client, schemaName, [BEGIN_WITHOUT_TIMEOUT]);
     result = await work(client);
     await RunEach(client, schemaName, [COMMIT]);
   } catch (err) {
