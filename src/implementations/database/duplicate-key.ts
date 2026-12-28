@@ -10,6 +10,7 @@ import { IndexName, ReplacementIndexName, SchemaName } from "./identifier";
 
 const UNIQUE_VIOLATION = "23505";
 const PRIMARY_KEY_FIELDS = [ID_COLUMN];
+const PRIMARY_KEY_DETAIL = /^[^(]*\(_instance, _id\)=\(/;
 
 const IS_PRIMARY_KEY_SQL = `
   SELECT 1 FROM pg_index i
@@ -52,8 +53,10 @@ async function IsPrimaryKey(schemaName: string, constraint: string) {
  * `DuplicateKeyError` when PostgreSQL refused it for a unique violation.
  *
  * The violated constraint is matched against the physical names of the table's declared unique
- * indexes first, then against its primary key, which reports as `_id`. A violation of anything
- * else — an index the adapter did not create — is answered unchanged.
+ * indexes first, then against its primary key, which reports as `_id`: by the key `(_instance, _id)`
+ * that opens `detail` in every language the server answers in, whichever index holds it, and by the
+ * catalog when `detail` does not name it. A violation of anything else — an index the adapter did
+ * not create — is answered unchanged.
  */
 export async function DuplicateKeyFailure(
   err: DatabaseError,
@@ -67,7 +70,10 @@ export async function DuplicateKeyFailure(
   if (declared) {
     return new DuplicateKeyError(declared.index, [...declared.fields]);
   }
-  if (await IsPrimaryKey(SchemaName(origin.schemaId), constraint)) {
+  if (
+    PRIMARY_KEY_DETAIL.test(err.detail ?? "") ||
+    (await IsPrimaryKey(SchemaName(origin.schemaId), constraint))
+  ) {
     return new DuplicateKeyError(ID_COLUMN, [...PRIMARY_KEY_FIELDS]);
   }
   return err;
