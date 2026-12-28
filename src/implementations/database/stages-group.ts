@@ -1,9 +1,14 @@
 import assert from "node:assert";
 
-import { ArrayOf } from "./types";
-import { Collected } from "./jsonb";
+import { ArrayOf, PhysicalType } from "./types";
+import { Collected, VALUE_COLUMN } from "./jsonb";
 import { AsJson, Predicate } from "./readings";
-import type { Compiled } from "./sql";
+import {
+  type Compiled,
+  Filtered,
+  QualifiedColumn,
+  QuoteIdentifier,
+} from "./sql";
 import { DecodeFunction, type RecordedFunction, RecordedLambda } from "./value";
 import { ClassifyMember, type Member } from "./member";
 import { OptionsOf, type QueryStage } from "./utils";
@@ -45,16 +50,16 @@ import { IsString } from "./guards";
  * document instead would spell that document once per member of the mapper and lose nothing but
  * the resemblance.
  *
- * `distinct` is a pending dedup rather than a stage of its own, because `distinct` leaves a stream:
- * only the terminal that follows it can spell the `DISTINCT`, and which spelling that is differs
- * per terminal.
+ * `deduped` is the value a pending dedup tells the rows apart by, which later stages may map to
+ * another. It is pending rather than a stage of its own, because `distinct` leaves a stream: only the
+ * terminal that follows it can spell the `DISTINCT` — see {@link Reduced}.
  *
  * `kept`, the conditions of the filters so far, is pending for the same reason.
  */
 interface SubStream {
   source: RowSource;
   value: Compiled;
-  distinct: boolean;
+  deduped?: Compiled;
   kept: readonly string[];
 }
 
@@ -76,6 +81,8 @@ const AVERAGE = "avg";
 const MINIMUM = "min";
 const MAXIMUM = "max";
 
+const DEDUPED_COLUMN = "deduped";
+
 /** What an aggregate reads: the field it named, or whatever the sub-stream currently yields. */
 function Operand(state: SubStream, stage: QueryStage): Compiled {
   const field = NamedField(stage);
@@ -87,6 +94,46 @@ function Revalued(state: SubStream, value: Compiled): SubStream {
   return { ...state, source: new JsonRowSource(value), value };
 }
 
+/**
+ * Reduces the value a sub-stream's terminal reads, over the distinct rows alone where a dedup is pending.
+ *
+ * `DISTINCT` inside an aggregate tells rows apart by what the aggregate reads. Where that is no longer
+ * the deduped value, two distinct rows may read alike, so the group collects its distinct pairs of
+ * both and the aggregate reads the second of each. The read value follows from the deduped one, so
+ * there is one pair per distinct row. Both are computed inside the group's own aggregate, where the
+ * group value is in reach whatever expression it is.
+ */
+function Reduced(
+  state: SubStream,
+  read: Compiled,
+  aggregate: Aggregation,
+  context: DecodingContext,
+): Compiled {
+  const { deduped, kept } = state;
+  if (!deduped || deduped === read) {
+    return aggregate(read, deduped !== undefined, kept);
+  }
+  const alias = context.nextAlias();
+  const pair = [
+    { column: DEDUPED_COLUMN, ...deduped },
+    { column: VALUE_COLUMN, ...read },
+  ].map(({ column, sql, type }) => ({
+    column: `${QuoteIdentifier(column)} ${PhysicalType(type)}`,
+    sql: `(${sql})::${PhysicalType(type)}`,
+  }));
+  const values = pair.map(({ sql }) => sql).join(", ");
+  const columns = pair.map(({ column }) => column).join(", ");
+  const pairs = Filtered(`array_agg(DISTINCT ROW(${values}))`, kept);
+  const reduced = aggregate({
+    sql: QualifiedColumn(alias, VALUE_COLUMN),
+    type: read.type,
+  });
+  return {
+    sql: `(SELECT ${reduced.sql} FROM unnest(${pairs}) AS ${QuoteIdentifier(alias)}(${columns}))`,
+    type: reduced.type,
+  };
+}
+
 const MapSubStream: SubStreamStage = (state, stage, context) => {
   const body = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
     state.source,
@@ -96,7 +143,7 @@ const MapSubStream: SubStreamStage = (state, stage, context) => {
 
 const FilterSubStream: SubStreamStage = (state, stage, context) => {
   assert(
-    !state.distinct,
+    !state.deduped,
     "The 'filter' stage cannot follow a 'distinct' in a group's sub-stream: filter the rows first",
   );
   const body = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
@@ -107,12 +154,12 @@ const FilterSubStream: SubStreamStage = (state, stage, context) => {
 };
 
 const DistinctSubStream: SubStreamStage = (state, stage) => {
-  const deduped: SubStream = { ...state, distinct: true };
   const field = NamedField(stage);
   if (field === undefined) {
-    return deduped;
+    return { ...state, deduped: state.value };
   }
-  return Revalued(deduped, state.source.field(field));
+  const value = state.source.field(field);
+  return { ...Revalued(state, value), deduped: value };
 };
 
 /** The one terminal that reads the *presence* of a row rather than the value it yields. */
@@ -121,12 +168,12 @@ const CountSubStream: SubStreamStage = (state, stage) => {
   if (field !== undefined) {
     return Tally(state.source.field(field), state.kept);
   }
-  return Tally(state.distinct ? state.value : undefined, state.kept);
+  return Tally(state.deduped, state.kept);
 };
 
 function AggregateSubStream(aggregate: Aggregation): SubStreamStage {
-  return (state, stage) =>
-    aggregate(Operand(state, stage), state.distinct, state.kept);
+  return (state, stage, context) =>
+    Reduced(state, Operand(state, stage), aggregate, context);
 }
 
 /**
@@ -174,17 +221,10 @@ function IsTerminal(step: SubStream | Compiled): step is Compiled {
 }
 
 /** The group's rows as one jsonb array — see {@link SUB_STREAM_STAGES} for when that is the answer. */
-function CollectedRows(state: SubStream): Compiled {
-  return {
-    sql: Collected(
-      undefined,
-      AsJson(state.value).sql,
-      state.distinct,
-      state.kept,
-    ),
-    type: ArrayOf(state.value.type),
-  };
-}
+const CollectedRows: Aggregation = (value, distinct, kept) => ({
+  sql: Collected(undefined, AsJson(value).sql, distinct, kept),
+  type: ArrayOf(value.type),
+});
 
 function RefuseSubStreamStage(stage: QueryStage): never {
   throw new Error(
@@ -217,15 +257,19 @@ function StepSubStream(
 
 const ROW_STAGES: ReadonlySet<string> = new Set([MAP, FILTER]);
 
-/** Drops each `map` whose value nothing reads: those between the last `filter` and a field-less `count`. */
+/**
+ * Drops each `map` whose value nothing reads: those between the last `filter` or `distinct` and a
+ * field-less `count`.
+ */
 function WithoutUnreadMaps(stages: QueryStage[]): QueryStage[] {
   const last = stages.at(-1);
   if (last?.stage !== COUNT || NamedField(last) !== undefined) {
     return stages;
   }
   const names = stages.slice(0, -1).map(({ stage }) => stage);
-  return names.every((name) => ROW_STAGES.has(name))
-    ? [...stages.slice(0, names.lastIndexOf(FILTER) + 1), last]
+  const read = Math.max(names.lastIndexOf(FILTER), names.lastIndexOf(DISTINCT));
+  return names.every((name) => ROW_STAGES.has(name) || name === DISTINCT)
+    ? [...stages.slice(0, read + 1), last]
     : stages;
 }
 
@@ -244,7 +288,7 @@ function WithoutUnreadMaps(stages: QueryStage[]): QueryStage[] {
  * binds this provider as many times as it names the parameter and each fold has to start where the
  * others did.
  *
- * **A field-less `count` decodes no `map` that no `filter` follows**, which is the same rule
+ * **A field-less `count` decodes no `map` that no `filter` or `distinct` follows**, which is the same rule
  * applied to the stages rather than to the seed. {@link SUB_STREAM_STAGES} is where the reason its
  * answer does not depend on them is written down; folding them anyway would decode a mapper body, bind
  * its constants, and then discard the text holding them — leaving the statement binding a `$n` no
@@ -253,10 +297,9 @@ function WithoutUnreadMaps(stages: QueryStage[]): QueryStage[] {
  * correct `count(*)` either way since `map` is one-to-one. Deciding the shape before decoding
  * anything is what `join` and `lookup` do for the same reason.
  *
- * A `distinct` ahead of the `count` is what takes the shortcut away, and so is any other stage: a
- * dedup makes the mapped value the thing being counted rather than the rows, and anything else in
- * that run is either a second terminal or a stage this position refuses — each of which the fold
- * has to run to reach.
+ * A `distinct` keeps the maps ahead of it, since it makes the mapped value the thing being counted
+ * rather than the rows. Any other stage takes the shortcut away: it is either a second terminal or a
+ * stage this position refuses, and the fold has to run to reach it.
  */
 export function SubStreamProvider(
   relation: Relation,
@@ -265,7 +308,6 @@ export function SubStreamProvider(
   const seed: SubStream = {
     source: relation.source,
     value: CurrentValue(relation),
-    distinct: false,
     kept: [],
   };
   return (stages) => {
@@ -273,7 +315,9 @@ export function SubStreamProvider(
       (state, stage) => StepSubStream(state, stage, context),
       seed,
     );
-    return IsTerminal(folded) ? folded : CollectedRows(folded);
+    return IsTerminal(folded)
+      ? folded
+      : Reduced(folded, folded.value, CollectedRows, context);
   };
 }
 
