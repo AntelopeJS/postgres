@@ -53,7 +53,7 @@ import {
 } from "./utils";
 import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
 import { OUTPUT_COLUMN, type Relation, RequireOrigin } from "./relation";
-import { Render } from "./render";
+import { RenderRead } from "./render";
 import {
   BuildRoot,
   CollectSchemaIds,
@@ -343,7 +343,7 @@ export async function RunQuery(stages: QueryStage[]): Promise<any> {
   const compiled = await ReadyQuery(stages, QueryContext());
   if (!compiled.split.write) {
     const result = await QueryRead<ResultRow>(
-      Render(compiled.relation),
+      RenderRead(compiled.relation),
       compiled.context.params.all(),
     );
     return DecodeResult(compiled.relation, result.rows);
@@ -399,7 +399,7 @@ export async function CompileCursor(
   }
   const relation = compiled.relation;
   return {
-    sql: Render(relation),
+    sql: RenderRead(relation),
     params: context.params.all(),
     decode: (rows) => DecodeRows(relation, rows),
   };

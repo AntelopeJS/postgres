@@ -192,6 +192,30 @@ export function Render(
   return clauses.filter((clause) => clause !== undefined).join(" ");
 }
 
+/**
+ * Renders the statement a read sends, which chooses a bounded page before it projects it, so only
+ * the rows of the page compute their value.
+ *
+ * The page keeps every fragment of {@link Render} under the same alias and selects its whole row,
+ * so the projection reads the columns it read before. A join, a group, a `DISTINCT` or an
+ * aggregate renders as it is, and so does an external table, where a read names only declared
+ * columns.
+ */
+export function RenderRead(relation: Relation): string {
+  const paged =
+    relation.projection !== undefined &&
+    HasFlag(relation, ["limit", "offset"]) &&
+    !HasFlag(relation, ["distinct", "aggregated"]) &&
+    relation.joins.length === 0 &&
+    relation.groupBy.length === 0 &&
+    !relation.origin?.model.external;
+  if (!paged) {
+    return Render(relation);
+  }
+  const page = Render(relation, `${QuoteIdentifier(relation.alias)}.*`);
+  return `SELECT ${SelectList(relation)} FROM ${FromItem(`(${page})`, relation.alias)}`;
+}
+
 /** The bound that skips no row and keeps the planner from pulling a subselect up into its parent. */
 export const FENCE_OFFSET = RowBound("0");
 
