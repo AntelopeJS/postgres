@@ -1,7 +1,10 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
+import { Schema } from "@antelopejs/interface-database/schema";
 
+import { WaitForSchemaReady } from "../implementations/database/schema";
+import { Trips } from "./received";
 import {
+  AsOwner,
   Native,
   REGISTRATION_TIMEOUT_MS,
   RegisterSales,
@@ -56,4 +59,71 @@ describe("numbers at the edge of what an external column holds", () => {
     expect(await matching(1e300)).to.equal(0);
     expect(await matching(1e-300)).to.equal(0);
   });
+});
+
+const NIL = "00000000-0000-0000-0000-000000000000";
+
+describe("a value an external column surely holds", () => {
+  let proven: Schema<SalesTables>;
+
+  function Insert(row: Row) {
+    return Trips(() =>
+      proven
+        .instance()
+        .table("rows")
+        .insert(row)
+        .run()
+        .then(
+          () => "stored",
+          (error: unknown) => String(error),
+        ),
+    );
+  }
+
+  before(async function () {
+    this.timeout(REGISTRATION_TIMEOUT_MS);
+    await AsOwner((owner) =>
+      owner.query(`CREATE SCHEMA proven;
+        CREATE DOMAIN proven.known AS uuid CHECK (VALUE <> '${NIL}');
+        CREATE TABLE proven.rows (id int PRIMARY KEY, code varchar(5), total numeric(5,2), huge numeric(210,0), ref uuid, known proven.known);
+        GRANT USAGE ON SCHEMA proven TO PUBLIC;
+        GRANT ALL ON proven.rows TO PUBLIC`),
+    );
+    proven = new Schema<SalesTables>("proven", {
+      rows: {
+        fields: {
+          id: "number",
+          code: "string",
+          total: "number",
+          huge: "number",
+          ref: "string",
+          known: "string",
+        },
+        indexes: {},
+      },
+    });
+    await WaitForSchemaReady("proven");
+  });
+
+  after(() => AsOwner((owner) => owner.query("DROP SCHEMA proven CASCADE")));
+
+  it("is written in one trip", async () => {
+    const row = { id: 1, code: "abcde", total: 998.99, huge: 1, ref: NIL };
+    expect(await Insert(row)).to.deep.equal({ answer: "stored", trips: 1 });
+  });
+
+  for (const [field, value] of [
+    ["id", 1.5],
+    ["total", 999.995],
+    ["huge", 1e210],
+    ["total", "abc"],
+    ["total", ""],
+    ["code", "abcdef"],
+    ["known", NIL],
+  ] satisfies [string, string | number][]) {
+    it(`is not ${JSON.stringify(value)} for ${field}, which is refused naming the field`, async () => {
+      const { answer } = await Insert({ id: 2, [field]: value });
+      expect(answer).to.contain(`Field 'proven.rows.${field}' cannot hold`);
+    });
+  }
 });
