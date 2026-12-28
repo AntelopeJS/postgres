@@ -241,7 +241,7 @@ describe("a sub-stream's pending dedup, spent by the terminal after it", () => {
     );
   });
 
-  it("dedups the mapped value when a map follows the distinct", () => {
+  it("dedups the rows ahead of a map that follows the distinct, rather than what it answers", () => {
     expect(
       SubSql((stream) =>
         stream
@@ -249,7 +249,9 @@ describe("a sub-stream's pending dedup, spent by the terminal after it", () => {
           .map((row) => row.add(1))
           .sum(),
       ),
-    ).to.contain(`sum(${DEDUPED}`);
+    ).to.match(
+      /sum\("t\d+"\."value"\).* FROM unnest\(array_agg\(DISTINCT ROW\(/,
+    );
   });
 
   it("leaves an undeduped sub-stream exactly as it was", () => {
@@ -361,8 +363,8 @@ describe("a mapper binding several sub-streams", () => {
   it("still binds for a map whose count deduped what it built", () => {
     const ledger = LedgerOver({
       rows: GroupStream()
+        .map((row) => ({ name: row.key("name").default(UNNAMED) }))
         .distinct("name")
-        .map((row) => row.default(UNNAMED))
         .count(),
     });
     expect(ledger.bound).to.not.deep.equal([]);
