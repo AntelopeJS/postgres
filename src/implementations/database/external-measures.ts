@@ -21,7 +21,7 @@ export function SetMeasureTimeoutForTests(ms?: number): void {
   statementTimeoutMs = ms ?? DEFAULT_STATEMENT_TIMEOUT_MS;
 }
 
-/** One read-only transaction, its statements each run under a savepoint. */
+/** One read-only transaction, rolled back to its start after a failed measure so the next one runs. */
 export interface MeasureSession {
   measure<T extends QueryResultRow>(
     sql: string,
@@ -38,10 +38,8 @@ function Failed<T>(code: string): Measure<T> {
 function SessionOver(client: PoolClient): MeasureSession {
   return {
     async measure<T extends QueryResultRow>(sql: string, params?: unknown[]) {
-      await client.query(`SAVEPOINT ${SAVEPOINT}`);
       try {
         const result = await client.query<T>(sql, params);
-        await client.query(`RELEASE SAVEPOINT ${SAVEPOINT}`);
         return { status: "ok", value: result.rows } satisfies Measure<T[]>;
       } catch (error) {
         await client.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`);
@@ -73,9 +71,9 @@ export function WithMeasures<T>(
   return Serialized(async () => {
     const client = await AcquireClient();
     try {
-      await client.query("BEGIN READ ONLY");
-      await client.query(`SET LOCAL statement_timeout = ${statementTimeoutMs}`);
-      await client.query(`SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}`);
+      await client.query(
+        `BEGIN READ ONLY; SET LOCAL statement_timeout = ${statementTimeoutMs}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; SAVEPOINT ${SAVEPOINT}`,
+      );
       return await work(SessionOver(client));
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
