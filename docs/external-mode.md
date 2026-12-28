@@ -49,6 +49,7 @@ The module reads each column as the type that its field declares, the same way w
 - `bigint`, `numeric`, `uuid` and enums declared `string` read as their exact text.
 - Comparisons, `get`, `getAll`, `lookup` and `orderBy` compare the column in its own type, so the database's indexes serve them. A value that is not valid for the column, such as a malformed uuid or an unknown enum label, matches nothing. It does not fail the query.
 - A `join` or a `lookup` that compares two columns of one type, or two integer types, compares the stored values. Two `bigint` or `numeric` keys that read as the same number beyond 2^53 are therefore different keys. A `lookup` also reaches the index between two types that both read as a string, such as `text` and `uuid`. A `join` between two such types reads the whole other table.
+- A `lookup` reads the other column as the kind its local key is declared as, so a key declared `number` finds the `_id` of an integer or a `numeric` key column, and a key declared `string` finds a column declared `number`. A `join` whose condition compares a number with a string still matches nothing.
 - Sorting follows the column's own order. An enum sorts in its declared order, and a `bigint` declared `string` sorts numerically.
 - Equality on a `citext` column ignores case, as the column does.
 

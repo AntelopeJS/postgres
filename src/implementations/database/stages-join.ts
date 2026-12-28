@@ -308,7 +308,9 @@ function KeyPrefilter(
 /**
  * Pushes the correlation onto the looked-up relation, comparing two declared columns.
  * Two columns of one kind take no cast; a scalar key against an array column takes containment.
- * The other key is a {@link NamedField}, so `title.fr` matches the nested value and its index.
+ * The other key is a {@link NamedField}, so `title.fr` matches the nested value and its index. An
+ * external column declared as another kind is read as the kind of the local key, since a number and
+ * the text of the integer key it points at are equal in the database.
  */
 function Correlate(
   right: Relation,
@@ -317,7 +319,8 @@ function Correlate(
   local: Compiled,
   form: LookupForm,
 ): void {
-  const other = NamedField(source, otherKey);
+  const other =
+    source.fieldAs?.(otherKey, local.type) ?? NamedField(source, otherKey);
   if (IsArray(other.type) && !IsArray(local.type)) {
     right.where.push(`(${other.sql} ${CONTAINS} ${AsJson(local).sql})`);
     return;
