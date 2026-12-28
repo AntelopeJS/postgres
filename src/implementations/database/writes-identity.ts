@@ -14,7 +14,7 @@ import type { DecodingContext } from "./context";
 import { TableReference } from "./identifier";
 import { type TableOrigin } from "./relation";
 import { Render } from "./render";
-import { GuardJson, OBJECT_TYPEOF, TextArray } from "./jsonb";
+import { GuardJson, OBJECT_TYPEOF, TextArray, TextArrayOf } from "./jsonb";
 import {
   EXTRA_COLUMN,
   ID_COLUMN,
@@ -43,9 +43,11 @@ import {
 import {
   ID_AS_ASSERTION,
   MembersByColumn,
+  NameWhere,
   type PayloadOptions,
   type PayloadSplit,
   SplitPayload,
+  UpdatedExtra,
 } from "./payload";
 import {
   Assignment,
@@ -251,21 +253,6 @@ function ChangedPayload(
 }
 
 /**
- * What the overflow column becomes, composed from whichever halves the payload asked for.
- * The concatenation precedes the subtraction, so a removed key is not resurrected by the same payload.
- */
-function UpdatedExtra(split: PayloadSplit): string | undefined {
-  if (!split.extra && split.removed.length === 0) {
-    return undefined;
-  }
-  const merged = split.extra ? MergeExtra(split.extra.sql) : EXISTING_EXTRA;
-  if (split.removed.length === 0) {
-    return merged;
-  }
-  return `(${merged} - ${TextArray(split.removed)})`;
-}
-
-/**
  * The assignments one `update` payload makes, and the refusal of a payload that makes none.
  * An empty `SET` list is a syntax error, so an empty payload — `_id` alone included — is refused.
  */
@@ -338,13 +325,21 @@ function MappedMember(mapped: Compiled, name: string, spec: FieldSpec): string {
 
 /**
  * The row's overflow document merged with the mapper's keys that have no column of their own.
- * A document that is not an object names no key, and so merges an empty one.
+ * A document that is not an object names no key, and so merges an empty one. A declared field that
+ * the document gives another value than the one the overflow document holds leaves the latter.
  */
 function MappedExtra(mapped: Compiled, model: TableModel): string {
   const undeclared = `(${mapped.sql} - ${TextArray(DocumentKeys(model))})`;
-  return MergeExtra(
+  const merged = MergeExtra(
     `COALESCE(${GuardJson(mapped, OBJECT_TYPEOF, undeclared)}, ${EMPTY_EXTRA})`,
   );
+  const superseded = Object.keys(model.fields).map((name) =>
+    NameWhere(
+      name,
+      `${JsonKey(mapped.sql, name)} <> ${JsonKey(EXISTING_EXTRA, name)}`,
+    ),
+  );
+  return `(${merged} - ${TextArrayOf(superseded)})`;
 }
 
 /**

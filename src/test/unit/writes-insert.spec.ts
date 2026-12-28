@@ -21,8 +21,12 @@ import {
 
 const INTO = `INSERT INTO ${TABLE} AS "t0"`;
 const CONFLICT = 'ON CONFLICT ("_instance", "_id") DO UPDATE SET';
-const MERGED_EXTRA =
-  '"_extra" = (COALESCE("t0"."_extra", \'{}\'::jsonb) || EXCLUDED."_extra")';
+
+/** The merged overflow document, without the earlier value of the one field the rows write. */
+function MergedExtra(name: string): string {
+  return `"_extra" = ((COALESCE("t0"."_extra", '{}'::jsonb) || EXCLUDED."_extra") - array['${name}']::text[])`;
+}
+
 const EMPTY_EXTRA = "'{}'::jsonb";
 const INSTANCE = "($1::text)";
 const UUID_PATTERN =
@@ -148,7 +152,7 @@ describe("the insert statement's conflict modes", () => {
   it("updates only the columns the batch supplied, and merges the overflow", () => {
     const written = Insert({ name: "a" }, { conflict: "update" });
     expect(Sql(written)).to.contain(
-      `${CONFLICT} "name" = EXCLUDED."name", ${MERGED_EXTRA}`,
+      `${CONFLICT} "name" = EXCLUDED."name", ${MergedExtra("name")}`,
     );
     expect(Sql(written)).to.not.contain('"age" = EXCLUDED."age"');
   });
@@ -180,11 +184,11 @@ describe("the insert statement's heterogeneous batch", () => {
     const named =
       `${INTO} ("_id", "_instance", "name", "_extra") VALUES` +
       ` (($2::text), ($1::text), ($3::text), ${EMPTY_EXTRA})` +
-      ` ${CONFLICT} "name" = EXCLUDED."name", ${MERGED_EXTRA}`;
+      ` ${CONFLICT} "name" = EXCLUDED."name", ${MergedExtra("name")}`;
     const aged =
       `${INTO} ("_id", "_instance", "age", "_extra") VALUES` +
       ` (($4::text), ($1::text), ($5::double precision), ${EMPTY_EXTRA})` +
-      ` ${CONFLICT} "age" = EXCLUDED."age", ${MERGED_EXTRA}`;
+      ` ${CONFLICT} "age" = EXCLUDED."age", ${MergedExtra("age")}`;
     expect(Sql(written)).to.equal(
       `WITH ${Group(FIRST_GROUP, named)}, ${Group(SECOND_GROUP, aged)} SELECT 1`,
     );

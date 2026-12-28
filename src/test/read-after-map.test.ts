@@ -109,7 +109,8 @@ async function Converge(definition: SchemaDefinition): Promise<void> {
 
 /**
  * Leaves `rank` in the overflow document of two orders: one held a text and one a null when the
- * field was declared as a number, which its column can hold neither of. All four are then ranked.
+ * field was declared as a number, which its column can hold neither of. All four are then ranked
+ * in the column alone, as rows that version 0.4.15 updated are.
  */
 async function SeedTables(): Promise<void> {
   await Query(
@@ -122,8 +123,10 @@ async function SeedTables(): Promise<void> {
   await Table("customers").insert(CUSTOMERS).run();
   await Table("orders").insert(ORDERS).run();
   await Converge(WITH_RANK);
-  await Table("orders").get("o2").update({ rank: 2 }).run();
-  await Table("orders").get("o3").update({ rank: 4 }).run();
+  await Query(
+    `UPDATE ${QualifiedName(SchemaName(SCHEMA_ID), "orders")}
+      SET rank = CASE _id WHEN 'o2' THEN 2 ELSE 4 END WHERE rank IS NULL`,
+  );
   await Table("customers", LARGE).insert(CUSTOMERS).run();
   await Table("orders", LARGE)
     .insert(

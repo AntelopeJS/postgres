@@ -24,6 +24,7 @@ import {
   AGE,
   RAISE,
   Changes,
+  Drops,
   Update,
 } from "./writes-update-fixture";
 
@@ -66,28 +67,33 @@ function NthUpdate(document: WriteDocument): StagedObject {
 }
 
 describe("the update statement", () => {
-  it("sets one declared column and touches the overflow document not at all", () => {
+  it("sets one declared column, and drops an earlier value of it from the overflow document", () => {
     const written = Update({ age: AGE });
-    expect(Sql(written)).to.equal(Updates('"age" = ($3::double precision)'));
-    expect(Sql(written)).to.not.contain(EXTRA_ASSIGNMENT);
+    expect(Sql(written)).to.equal(
+      Updates(`"age" = ($3::double precision), ${Drops("age")}`),
+    );
   });
 
   it("names a declared field by its column rather than by its field name", () => {
     const written = Write(NotesRoot().update({ summary: "s" }));
     expect(Sql(written)).to.contain(
-      `UPDATE ${NOTES_TABLE} AS "t0" SET "summ" = ($2::text) WHERE`,
+      `UPDATE ${NOTES_TABLE} AS "t0" SET "summ" = ($2::text), ${Drops("summary")} WHERE`,
     );
-    expect(Sql(written)).to.not.contain("summary");
+    expect(Sql(written)).to.not.contain('"summary"');
   });
 
   it("clears a declared field the payload named as undefined", () => {
-    expect(Sql(Update({ name: undefined }))).to.equal(Updates('"name" = NULL'));
+    expect(Sql(Update({ name: undefined }))).to.equal(
+      Updates(`"name" = NULL, ${Drops("name")}`),
+    );
   });
 
   it("sets every column the payload named, in the order it named them", () => {
     const written = Update({ age: AGE, name: "a" });
     expect(Sql(written)).to.equal(
-      Updates('"age" = ($3::double precision), "name" = ($4::text)'),
+      Updates(
+        `"age" = ($3::double precision), "name" = ($4::text), ${Drops("age", "name")}`,
+      ),
     );
   });
 
@@ -97,7 +103,9 @@ describe("the update statement", () => {
 
   it("targets every row the pipeline selected, not only a single one", () => {
     const written = Write(Root().update({ age: AGE }));
-    expect(Sql(written)).to.equal(Changes('"age" = ($2::double precision)'));
+    expect(Sql(written)).to.equal(
+      Changes(`"age" = ($2::double precision), ${Drops("age")}`),
+    );
   });
 });
 
@@ -125,7 +133,7 @@ describe("the update statement's overflow column", () => {
         '"age" = ($3::double precision),' +
           ` "_extra" = ((${EXISTING_EXTRA} ||` +
           ` jsonb_build_object('nickname', to_jsonb(($4::text))))` +
-          " - array['stale']::text[])",
+          " - array['stale', 'age']::text[])",
       ),
     );
     expect(Occurrences(Sql(written), EXTRA_ASSIGNMENT)).to.equal(1);
@@ -136,7 +144,10 @@ describe("the update statement's asserted identity", () => {
   it("narrows the target to the row the payload's key names, assigning nothing", () => {
     const written = Update({ _id: KEY, age: AGE });
     expect(Sql(written)).to.equal(
-      Updates('"age" = ($4::double precision)', AssertedIdentity("$3")),
+      Updates(
+        `"age" = ($4::double precision), ${Drops("age")}`,
+        AssertedIdentity("$3"),
+      ),
     );
     expect(Sql(written)).to.not.contain('SET "_id"');
   });
@@ -144,13 +155,16 @@ describe("the update statement's asserted identity", () => {
   it("asserts the key wherever in the payload it was named", () => {
     const written = Update({ age: AGE, _id: KEY });
     expect(Sql(written)).to.equal(
-      Updates('"age" = ($3::double precision)', AssertedIdentity("$4")),
+      Updates(
+        `"age" = ($3::double precision), ${Drops("age")}`,
+        AssertedIdentity("$4"),
+      ),
     );
   });
 
   it("asserts nothing for a key the payload only names", () => {
     expect(Sql(Update({ _id: undefined, age: AGE }))).to.equal(
-      Updates('"age" = ($3::double precision)'),
+      Updates(`"age" = ($3::double precision), ${Drops("age")}`),
     );
   });
 
@@ -186,7 +200,7 @@ describe("the update statement's asserted identity", () => {
     );
     expect(Sql(written)).to.equal(
       Updates(
-        '"age" = ("t0"."age" + ($4::double precision))',
+        `"age" = ("t0"."age" + ($4::double precision)), ${Drops("age")}`,
         AssertedIdentity("$3"),
       ),
     );
@@ -196,15 +210,15 @@ describe("the update statement's asserted identity", () => {
 describe("the count an update answers", () => {
   it("leaves a row the assignment would not change out of the rows it writes", () => {
     expect(Sql(Update({ age: AGE }))).to.contain(
-      ' AND (("t0"."age") IS DISTINCT FROM (($3::double precision)))',
+      ' AND (("t0"."age", "t0"."_extra") IS DISTINCT FROM (($3::double precision), (CASE',
     );
   });
 
   it("tests every column it assigns at once, the overflow document included", () => {
     expect(Sql(Update({ age: AGE, nickname: NICKNAME }))).to.contain(
       ` AND (("t0"."age", "t0"."_extra") IS DISTINCT FROM` +
-        ` (($3::double precision), (${EXISTING_EXTRA} ||` +
-        " jsonb_build_object('nickname', to_jsonb(($4::text))))))",
+        ` (($3::double precision), ((${EXISTING_EXTRA} ||` +
+        " jsonb_build_object('nickname', to_jsonb(($4::text)))) - array['age']::text[])))",
     );
   });
 
@@ -217,14 +231,14 @@ describe("the count an update answers", () => {
   it("names the column rather than the field it was declared under", () => {
     const written = Write(NotesRoot().update({ summary: "s" }));
     expect(Sql(written)).to.contain(
-      ' AND (("t0"."summ") IS DISTINCT FROM (($2::text)))',
+      ' AND (("t0"."summ", "t0"."_extra") IS DISTINCT FROM (($2::text), (CASE',
     );
-    expect(Sql(written)).to.not.contain("summary");
+    expect(Sql(written)).to.not.contain('"summary"');
   });
 
   it("counts a cleared column as changed only where it held something", () => {
     expect(Sql(Update({ name: undefined }))).to.contain(
-      ' AND (("t0"."name") IS DISTINCT FROM (NULL))',
+      ' AND (("t0"."name", "t0"."_extra") IS DISTINCT FROM (NULL, (CASE',
     );
   });
 
@@ -280,7 +294,7 @@ describe("the update statement's refusals", () => {
 describe("update under CROSS_INSTANCE", () => {
   it("changes the rows of every instance without naming one anywhere", () => {
     const written = Write(CrossInstanceRoot().update({ age: AGE }));
-    const assignment = '"age" = ($1::double precision)';
+    const assignment = `"age" = ($1::double precision), ${Drops("age")}`;
     expect(Sql(written)).to.equal(
       `${UPDATE} ${assignment} WHERE ${UnchangedRows(assignment)}`,
     );

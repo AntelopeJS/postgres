@@ -88,7 +88,16 @@ If you add `unique` to an index over rows that already share a key, the build of
 
 A type mismatch is fatal under `safe` because it would otherwise be a failure at query time, silent until the first read. Dropping an index loses no data, which is why the index rows need no opt-in.
 
-**The adapter fills a new column from `_extra` in the same transaction.** When you add a field to a schema that already has rows, the existing values move from the overflow document into the new column. A row then never shows a value that `filter` can no longer find. The move loses nothing. A stored value that the new column cannot hold, such as the wrong JSON type for the declared one, stays in `_extra`, where it can still be read. It is not dropped or coerced.
+**The adapter fills a new column from `_extra` in the same transaction.** When you add a field to a schema that already has rows, the existing values move from the overflow document into the new column. A row then never shows a value that `filter` can no longer find. The move loses nothing. A stored value that the new column cannot hold, such as the wrong JSON type for the declared one, stays in `_extra`, where it can still be read. It is not dropped or coerced. The next write that gives the field another value removes it from `_extra`. A write that hands the same value back keeps it.
+
+Up to version 0.4.15, such a write left the earlier value in `_extra`, and reads kept answering it. A row in that state is repaired by its next write to the field. To repair all rows of a field `rank` on a table `players` at once, run this in each schema that has them:
+
+```sql
+UPDATE "my-schema".players SET _extra = _extra - 'rank'
+ WHERE _extra ? 'rank' AND "rank" IS NOT NULL;
+```
+
+Run it once every process declares the field: a process that does not declare it still writes it to `_extra`.
 
 The adapter recognizes the indexes it owns by a signature stored as the index comment, not by parsing the index definition back.
 

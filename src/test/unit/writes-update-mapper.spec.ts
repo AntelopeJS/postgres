@@ -22,6 +22,7 @@ import {
   AGE,
   RAISE,
   Changes,
+  Drops,
   Update,
 } from "./writes-update-fixture";
 
@@ -59,12 +60,21 @@ function Member(alias: string, name: string): string {
   return `("${alias}"."doc" -> '${name}')`;
 }
 
+/** A declared name where the mapper's document changes the value the overflow document holds for it. */
+function Superseded(alias: string, name: string): string {
+  return `CASE WHEN ${Member(alias, name)} <> (${EXISTING_EXTRA} -> '${name}') THEN '${name}' END`;
+}
+
 /** The row's overflow document, merged with the mapper's own minus everything with a column. */
 function MappedExtra(alias: string): string {
   const document = `"${alias}"."doc"`;
+  const superseded = ["name", "age", "isActive", "joined", "meta"].map((name) =>
+    Superseded(alias, name),
+  );
   return (
-    `(${EXISTING_EXTRA} || COALESCE((CASE WHEN jsonb_typeof(${document}) = 'object' THEN (${document} -` +
-    " array['_id', '_instance', 'name', 'age', 'isActive', 'joined', 'meta']::text[]) END), '{}'::jsonb))"
+    `((${EXISTING_EXTRA} || COALESCE((CASE WHEN jsonb_typeof(${document}) = 'object' THEN (${document} -` +
+    " array['_id', '_instance', 'name', 'age', 'isActive', 'joined', 'meta']::text[]) END), '{}'::jsonb))" +
+    ` - array[${superseded.join(", ")}]::text[])`
   );
 }
 
@@ -136,7 +146,7 @@ describe("the update statement's mapper, whose body is a document", () => {
       Root().update((doc) => ({ age: doc.key("age").add(RAISE) })),
     );
     expect(Sql(written)).to.equal(
-      Changes('"age" = ("t0"."age" + ($2::double precision))'),
+      Changes(`"age" = ("t0"."age" + ($2::double precision)), ${Drops("age")}`),
     );
     expect(Sql(written)).to.not.contain("jsonb_build_object");
     expect(Sql(written)).to.not.contain('"_extra" ->');
@@ -202,7 +212,7 @@ describe("the update statement's mapper, whose body is an expression", () => {
   it("assigns a bare column where the table declares no fields of its own", () => {
     const written = Write(LogsRoot().update((doc) => doc.merge({ x: MEMBER })));
     expect(Sql(written)).to.contain(
-      `UPDATE ${LOGS_TABLE} AS "t0" SET "_extra" = (SELECT (${EXISTING_EXTRA} || COALESCE(`,
+      `UPDATE ${LOGS_TABLE} AS "t0" SET "_extra" = (SELECT ((${EXISTING_EXTRA} || COALESCE(`,
     );
     expect(Sql(written)).to.not.contain('("_extra") =');
   });
