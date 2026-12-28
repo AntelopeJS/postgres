@@ -33,7 +33,7 @@ The module quotes names as they are and never prefixes or shortens them.
 
 ## What registration does
 
-Registration reads the catalog once per declared table, and does nothing else. It runs no DDL, creates no bookkeeping schema, installs no trigger, and keeps no change log. A failure here fails the schema's registration, so every query on the schema fails with the same message from startup. These declarations fail:
+Registration reads the catalog in three queries for every 200 declared tables, and does nothing else. It runs no DDL, creates no bookkeeping schema, installs no trigger, and keeps no change log. A failure here fails the schema's registration, so every query on the schema fails with the same message from startup. These declarations fail:
 
 - A declared table that does not exist or cannot be read.
 - A declared field whose column does not exist.
