@@ -139,7 +139,7 @@ export interface Relation {
   mappedRecord?: Compiled;
   /** The members of the projected document, where each is still readable — see {@link SetOverlay}. */
   members?: RowSource;
-  /** The conditions the rows met before {@link Relation.members} were computed from them. */
+  /** The conditions the rows meet before anything reads {@link Relation.members}. */
   computedUnder?: string;
 }
 
@@ -323,7 +323,7 @@ const LONGEST_REPEATED = 1000;
 const NESTED_SELECT = /\bSELECT\b/;
 
 /** Whether a fragment may be spelled again by each stage that reads it, rather than computed once. */
-function IsRepeatable(sql: string): boolean {
+export function IsRepeatable(sql: string): boolean {
   return sql.length <= LONGEST_REPEATED && !NESTED_SELECT.test(sql);
 }
 
@@ -337,8 +337,8 @@ export function SetOverlay(
   below: RowSource,
   overlay: Overlay,
 ): Relation {
+  const under = relation.computedUnder ?? relation.where.join(" AND ");
   const projected = SetProjection(relation, document);
-  const under = relation.where.join(" AND ");
   const repeated = [...overlay.values()].map((member) => member?.sql ?? "");
   if ([under, ...repeated].every(IsRepeatable)) {
     projected.members = new OverlayRowSource(document, below, overlay);
