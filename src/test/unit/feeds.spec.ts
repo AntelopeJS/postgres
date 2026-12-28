@@ -10,8 +10,8 @@ import {
   CloseOneFeed,
   type FeedEnvironment,
   IsRegisteredFeed,
-  type LoggedEvent,
 } from "../../implementations/database/feeds";
+import type { LoggedEvent } from "../../implementations/database/feed-poll";
 import {
   EPOCH,
   Feed,
@@ -28,12 +28,18 @@ const SETTLE_MS = 60;
 const QUICK_POLL_MS = 5;
 const LATER_EPOCH = new Date("2026-08-12T10:00:00.000Z");
 
-/** One side of an event as the laterals answer it: what it projected, and whether it matched. */
-function Side<Doc>(doc: Doc, matched = true) {
-  return { doc, matched };
+/** One side of an event as the log stored it: the table declares no field, so `_extra` holds them. */
+function Side({
+  _id,
+  ...extra
+}: {
+  _id: string;
+  [name: string]: string | number;
+}) {
+  return { _id, _extra: extra };
 }
 
-const ABSENT = Side(null, false);
+const ABSENT = null;
 
 describe("a change feed's refusals", () => {
   it("refuses a stage that needs an order, naming the stage and the position", async () => {
@@ -261,8 +267,8 @@ describe("a change feed's events", () => {
         events: [
           {
             op: "modified",
-            old: Side({ _id: "a", price: 50 }, true),
-            new: Side({ _id: "a", price: 200 }, false),
+            old: Side({ _id: "a", price: 50 }),
+            new: Side({ _id: "a", price: 200 }),
           },
         ],
       },

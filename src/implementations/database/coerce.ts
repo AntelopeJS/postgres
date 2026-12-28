@@ -138,7 +138,8 @@ export function Cast(value: Compiled, target: SqlType): Compiled {
   return { sql: `((${value.sql})::${PhysicalType(target)})`, type: target };
 }
 
-const JSON_TYPEOF: Partial<Record<SqlType["kind"], string>> = {
+/** The json type a logged or a nested value must have to be read as a scalar kind. */
+export const JSON_TYPEOF: Partial<Record<SqlType["kind"], string>> = {
   float: "number",
   bool: "boolean",
   text: "string",

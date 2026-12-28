@@ -83,7 +83,7 @@ export function ReviveValue(value: RowValue, type: SqlType): RowValue {
 }
 
 /** The cell a row holds under `column` itself, never one inherited from `Object.prototype`. */
-function OwnCell(row: RowObject, column: string): RowValue {
+export function OwnCell(row: RowObject, column: string): RowValue {
   return Object.hasOwn(row, column) ? row[column] : undefined;
 }
 

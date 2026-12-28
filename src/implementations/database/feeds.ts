@@ -3,82 +3,34 @@ import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../logger";
 import { ExternalFeedRefusal } from "./external-refusals";
-import { ReviveValue, type RowValue } from "./result";
-import type { SqlType } from "./types";
-import { QuoteIdentifier } from "./sql";
+import type { SideReader } from "./logged-row";
 import { EnsureTriggers } from "./migrate";
 import { WaitForSchemaReady } from "./schema";
 import { RegisteredOrigin } from "./selection";
 import { SchemaName, TableName } from "./identifier";
-import { OUTPUT_COLUMN, type TableOrigin } from "./relation";
+import type { TableOrigin } from "./relation";
 import { DEFAULT_INSTANCE_ID, OptionsOf, type QueryStage } from "./utils";
 import { GetOptions, type ResolvedOptions } from "../../config";
 import { EnsureListening, SubscribeToChanges } from "./listener";
-import {
-  CanHaveLost,
-  type FencedFeed,
-  Horizon,
-  type LogHorizon,
-  ReadParams,
-  RecordPoll,
-  UnreadSql,
-} from "./feed-fence";
+import { CanHaveLost, type FencedFeed, RecordPoll } from "./feed-fence";
 import {
   IsDisconnecting,
   Query,
   RegisterBeforeDisconnect,
 } from "../../connection";
+import { CompileFeed, type FeedForm, type FeedPlan } from "./feed-pipeline";
 import {
-  CompileFeed,
-  DOC_KEY,
-  type FeedPlan,
-  MATCHED_KEY,
-} from "./feed-pipeline";
-import {
-  type ChangeOperation,
-  EPOCH_COLUMN,
-  HIGH_WATER_COLUMN,
-  LOG,
-  LOG_INSTANCE_COLUMN,
-  NEW_ROW_COLUMN,
-  OLD_ROW_COLUMN,
-  OP_COLUMN,
-  REAPED,
-  SCHEMA_COLUMN,
-  SEQ_COLUMN,
-  TABLE_COLUMN,
-} from "./changes";
+  type FeedTarget,
+  type LoggedEvent,
+  NEW_ROW,
+  OLD_ROW,
+  OPEN_SQL,
+  PollParams,
+  type PollRow,
+  PollSql,
+} from "./feed-poll";
+import type { ChangeOperation } from "./changes";
 import { IsString } from "./guards";
-
-/** One side of an event as the laterals answered it: what it projects, and whether it matched. */
-interface LoggedSide {
-  [DOC_KEY]: RowValue;
-  [MATCHED_KEY]: boolean | null;
-}
-
-export interface LoggedEvent {
-  op: ChangeOperation;
-  old: LoggedSide;
-  new: LoggedSide;
-}
-
-interface PollRow {
-  epoch: Date;
-  high_water: string | null;
-  scanned_to: string | null;
-  scanned_count: number;
-  events: LoggedEvent[];
-  horizon: LogHorizon;
-}
-
-/** What a feed watches: the physical names the trigger wrote, and the instance it is scoped to. */
-interface FeedTarget {
-  readonly schemaId: string;
-  readonly tableId: string;
-  readonly schemaName: string;
-  readonly tableName: string;
-  readonly instance: unknown;
-}
 
 /**
  * Why a feed stopped, and therefore what a read arriving after it is told.
@@ -97,18 +49,6 @@ const REMOVED: ChangeOperation = "removed";
 
 const EMPTY = 0;
 const NO_EVENTS = "0";
-
-const OUTPUT = QuoteIdentifier(OUTPUT_COLUMN);
-
-/** The rows of one batch, which the laterals and the presence guard both address. */
-const EVENT_CTE = QuoteIdentifier("candidate");
-const EVENT = QuoteIdentifier("ev");
-
-const INSTANCE_PARAM = 3;
-
-const EPOCH_AND_HIGH_WATER = `pg_postmaster_start_time() AS "epoch",
-  (SELECT ${HIGH_WATER_COLUMN} FROM ${REAPED}
-    WHERE ${EPOCH_COLUMN} = pg_postmaster_start_time()) AS "high_water"`;
 
 const POLL_FAILED =
   "a PostgreSQL change feed's poll failed and will be retried";
@@ -194,76 +134,6 @@ const feeds = new Map<number, FeedState>();
 const retired: number[] = [];
 
 function Ignore() {}
-
-/**
- * Blanks a side whose row is not there at all — an insert has no old row and a delete no new one.
- * It lives here rather than in the lateral, whose alias a wrapping stage moves out of scope.
- */
-function Present(column: string, value: string): string {
-  return `(CASE WHEN ${EVENT}.${column} IS NOT NULL THEN ${value} END)`;
-}
-
-/**
- * Whether one side of an event matched, read back out of the jsonb pair its lateral answered.
- * A missing row reads `null`, and `COALESCE` is what stops it poisoning the outer disjunction.
- */
-function Admitted(side: string): string {
-  return `COALESCE((${side} ->> '${MATCHED_KEY}')::boolean, false)`;
-}
-
-/**
- * The log read, the lag check and the restart check, in one round trip.
- * `LIMIT` bounds rows *scanned*, and the high-water is epoch-scoped. Two events of one row keep their
- * order: a snapshot that sees the later writer also sees the earlier one, whose lock it waited for.
- */
-function PollSql(
-  { plan, target, read }: OpenFeed,
-  limit: number,
-  fencing: boolean,
-): string {
-  const first = plan.params.length;
-  const instanced = target.instance !== CROSS_INSTANCE;
-  const scope = instanced
-    ? ` AND ${LOG}.${LOG_INSTANCE_COLUMN} = $${first + INSTANCE_PARAM}`
-    : "";
-  const watermark = first + (instanced ? 4 : 3);
-  return `WITH ${EVENT_CTE} AS (
-  SELECT ${LOG}.${SEQ_COLUMN} AS ${SEQ_COLUMN},
-         ${LOG}.${OP_COLUMN} AS ${OP_COLUMN},
-         ${LOG}.${OLD_ROW_COLUMN} AS ${OLD_ROW_COLUMN},
-         ${LOG}.${NEW_ROW_COLUMN} AS ${NEW_ROW_COLUMN}
-    FROM ${LOG}
-   WHERE ${LOG}.${SCHEMA_COLUMN} = $${first + 1} AND ${LOG}.${TABLE_COLUMN} = $${first + 2}${scope}
-     AND ${LOG}.${SEQ_COLUMN} > $${watermark}::bigint
-     AND ${UnreadSql(read, watermark + 1)}
-   ORDER BY ${LOG}.${SEQ_COLUMN}
-   LIMIT ${limit}
-),
-"scanned" AS (
-  SELECT ${EVENT}.${SEQ_COLUMN} AS ${SEQ_COLUMN},
-         ${EVENT}.${OP_COLUMN} AS ${OP_COLUMN},
-         ${Present(OLD_ROW_COLUMN, `"o".${OUTPUT}`)} AS "old",
-         ${Present(NEW_ROW_COLUMN, `"n".${OUTPUT}`)} AS "new"
-    FROM ${EVENT_CTE} AS ${EVENT}
-    LEFT JOIN LATERAL (${plan.oldSide}) AS "o" ON true
-    LEFT JOIN LATERAL (${plan.newSide}) AS "n" ON true
-)
-SELECT
-  ${EPOCH_AND_HIGH_WATER},
-  (SELECT max(${SEQ_COLUMN})::text FROM "scanned") AS "scanned_to",
-  (SELECT count(*)::int FROM "scanned") AS "scanned_count",
-  COALESCE((SELECT jsonb_agg(jsonb_build_object(
-      'op', "x".${OP_COLUMN}, 'old', "x"."old", 'new', "x"."new")
-      ORDER BY "x".${SEQ_COLUMN})
-    FROM "scanned" "x"
-   WHERE ${Admitted('"x"."old"')} OR ${Admitted('"x"."new"')}), '[]'::jsonb) AS "events",
-  ${Horizon(fencing)} AS "horizon"`;
-}
-
-const OPEN_SQL = `SELECT
-  ${EPOCH_AND_HIGH_WATER},
-  (SELECT max(${SEQ_COLUMN})::text FROM ${LOG}) AS "scanned_to",
-  ${Horizon(false)} AS "horizon"`;
 
 function Named(target: FeedTarget): string {
   return `${target.schemaId}.${target.tableId}`;
@@ -379,26 +249,42 @@ SubscribeToChanges(Notified);
  * One logged event as the contract's `Changes<T>`, leaving only the revival to do here.
  * The two sides follow the operation rather than the membership, and an absent side stays absent.
  */
-function Delivered(event: LoggedEvent, type: SqlType): Changes<unknown> {
+function Delivered(event: LoggedEvent, reader: SideReader): Changes<unknown> {
   const change: Changes<unknown> = { changeType: event.op };
   if (event.op !== ADDED) {
-    change.oldValue = ReviveValue(event.old[DOC_KEY], type);
+    change.oldValue = reader.read(event.old);
   }
   if (event.op !== REMOVED) {
-    change.newValue = ReviveValue(event.new[DOC_KEY], type);
+    change.newValue = reader.read(event.new);
   }
   return change;
 }
 
-function PollParams({ target, watermark, read }: OpenFeed): unknown[] {
-  const scope = target.instance === CROSS_INSTANCE ? [] : [target.instance];
-  return [
-    target.schemaName,
-    target.tableName,
-    ...scope,
-    watermark.toString(),
-    ...ReadParams(read),
-  ];
+/** Reads one batch in the cheapest form that can read all of it, with the form it was read in. */
+async function ReadBatch(
+  state: OpenFeed,
+  limit: number,
+  fencing: boolean,
+): Promise<{ row: PollRow; form: FeedForm }> {
+  const { rows, documents, params } = state.plan;
+  const Ask = async (form: FeedForm) => {
+    const result = await state.env.read(PollSql(state, form, limit, fencing), [
+      ...params,
+      ...PollParams(state),
+    ]);
+    return { row: result.rows[0], form };
+  };
+  if (rows) {
+    const batch = await Ask(rows);
+    const { reader } = rows;
+    const isReadable = batch.row.events.every(
+      (event) => reader.canRead(event.old) && reader.canRead(event.new),
+    );
+    if (isReadable) {
+      return batch;
+    }
+  }
+  return Ask(documents);
 }
 
 /**
@@ -410,14 +296,14 @@ async function Poll(
   state: OpenFeed,
   options: ResolvedOptions,
 ): Promise<void> {
-  const { target, plan } = state;
+  const { target } = state;
   const startedAt = performance.now();
   const isFenceDue = startedAt >= state.fenceDueAt;
-  const result = await state.env.read(
-    PollSql(state, options.changeBatchSize, isFenceDue),
-    [...plan.params, ...PollParams(state)],
+  const { row, form } = await ReadBatch(
+    state,
+    options.changeBatchSize,
+    isFenceDue,
   );
-  const row = result.rows[0];
   if (row.epoch.getTime() !== state.epoch) {
     Retire(reqId, state, { reason: "restarted", target });
     return;
@@ -430,7 +316,7 @@ async function Poll(
   }
   state.full = row.scanned_count >= options.changeBatchSize;
   for (const event of row.events) {
-    state.buffer.push(Delivered(event, plan.type));
+    state.buffer.push(Delivered(event, form.reader));
   }
   RecordPoll(state, row.horizon, ScannedTo(row));
   if (isFenceDue) {
@@ -484,12 +370,7 @@ async function Open(state: FeedState, stages: QueryStage[]): Promise<void> {
   if (origin.model.external) {
     throw ExternalFeedRefusal(origin.model.external);
   }
-  const plan = CompileFeed(
-    Between(stages),
-    origin,
-    `${EVENT}.${OLD_ROW_COLUMN}`,
-    `${EVENT}.${NEW_ROW_COLUMN}`,
-  );
+  const plan = CompileFeed(Between(stages), origin, OLD_ROW, NEW_ROW);
   await state.env.install(target.schemaId, target.tableId);
   const opened = await state.env.read(OPEN_SQL, []);
   state.target = target;
