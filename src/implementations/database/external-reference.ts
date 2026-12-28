@@ -18,6 +18,7 @@ import {
 import type { RelationRow } from "./external-access";
 import { FirstRow, WithMeasures } from "./external-measures";
 import { SourceFor } from "./external-sample";
+import { FamilyOf, type NativeFamily } from "./external-types";
 import { QualifiedName } from "./identifier";
 import { QuoteIdentifier } from "./sql";
 
@@ -57,13 +58,38 @@ async function IsKey(side: Side): Promise<boolean> {
   return key?.columns.length === 1 && key.columns[0] === side.column.name;
 }
 
-/** Native equality when both columns share a type, so the target's index serves it; text otherwise. */
+/**
+ * The type two columns of different types are compared in, where text spells one value several ways:
+ * `5.00` and `5`, or a date and its midnight. A session reads a time without a zone as UTC.
+ */
+const COMPARED_AS: Partial<Record<NativeFamily, string>> = {
+  int: "numeric",
+  int8: "numeric",
+  numeric: "numeric",
+  float4: "numeric",
+  float8: "numeric",
+  date: "timestamptz",
+  timestamp: "timestamptz",
+  timestamptz: "timestamptz",
+};
+
+function ComparedAs({ column }: Side): string {
+  const family = FamilyOf(column);
+  return (family && COMPARED_AS[family]) ?? "text";
+}
+
+/**
+ * Native equality when both columns share a type, so the target's index serves it; otherwise in the
+ * type both are compared in, or in text.
+ */
 function Equality(from: Side, to: Side): string {
   const left = `t.${QuoteIdentifier(to.column.name)}`;
   const right = `f.${QuoteIdentifier(from.column.name)}`;
-  return from.column.castType === to.column.castType
-    ? `${left} = ${right}`
-    : `${left}::text = ${right}::text`;
+  if (from.column.castType === to.column.castType) {
+    return `${left} = ${right}`;
+  }
+  const shared = ComparedAs(from) === ComparedAs(to) ? ComparedAs(to) : "text";
+  return `${left}::${shared} = ${right}::${shared}`;
 }
 
 /**

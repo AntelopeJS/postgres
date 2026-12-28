@@ -33,8 +33,11 @@ import {
 } from "./external-types";
 import { QualifiedName } from "./identifier";
 
-interface ReferenceRow {
+/** A foreign key; each `Table` is its relation's name quoted for a statement, whatever it contains. */
+export interface ReferenceRow {
   name: string;
+  fromTable: string;
+  toTable: string;
   fromRelation: string;
   fromColumns: string[];
   toRelation: string;
@@ -75,6 +78,8 @@ const COLUMN_LIST = (relation: string, keys: string) => `ARRAY(
 /** Declared foreign keys out of or into a relation, inherited partition copies left out. */
 const REFERENCES_SQL = `
   SELECT con.conname AS name,
+    format('%I.%I', fn.nspname, fc.relname) AS "fromTable",
+    format('%I.%I', tn.nspname, tc.relname) AS "toTable",
     fn.nspname || '.' || fc.relname AS "fromRelation", ${COLUMN_LIST("conrelid", "conkey")} AS "fromColumns",
     tn.nspname || '.' || tc.relname AS "toRelation", ${COLUMN_LIST("confrelid", "confkey")} AS "toColumns"
   FROM pg_constraint con

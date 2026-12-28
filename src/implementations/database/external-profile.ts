@@ -26,6 +26,7 @@ import {
   ReadNamedRelationRows,
   ReadReferences,
   ReferenceOf,
+  type ReferenceRow,
   RelationName,
 } from "./external-discovery";
 import type { RelationRow } from "./external-access";
@@ -89,17 +90,11 @@ function ColumnTuple(alias: string, columns: string[]): string {
   return `(${columns.map((column) => `${alias}.${QuoteIdentifier(column)}`).join(", ")})`;
 }
 
-function QualifiedOf(relation: string): string {
-  const dot = relation.indexOf(".");
-  return QualifiedName(relation.slice(0, dot), relation.slice(dot + 1));
-}
-
-function FanOutSql(reference: Reference): string {
-  const child = QualifiedOf(reference.from.relation);
-  const parent = QualifiedOf(reference.to.relation);
-  const childKey = ColumnTuple("c", reference.from.columns);
-  const parentKey = ColumnTuple("p", reference.to.columns);
-  const filled = reference.from.columns
+function FanOutSql(row: ReferenceRow): string {
+  const { fromTable: child, toTable: parent } = row;
+  const childKey = ColumnTuple("c", row.fromColumns);
+  const parentKey = ColumnTuple("p", row.toColumns);
+  const filled = row.fromColumns
     .map((column) => `c.${QuoteIdentifier(column)} IS NOT NULL`)
     .join(" AND ");
   return `SELECT
@@ -111,15 +106,15 @@ function FanOutSql(reference: Reference): string {
 
 async function ProfileReference(
   session: MeasureSession,
-  reference: Reference,
+  row: ReferenceRow,
 ): Promise<ReferenceProfile> {
-  const measured = await session.measure<FanOutRow>(FanOutSql(reference));
-  const fanOut = FirstRow<FanOutRow, FanOut>(measured, (row) => ({
-    average: row.average ?? 0,
-    max: row.max ?? 0,
-    parentsWithoutChildren: row.parentsWithoutChildren,
+  const measured = await session.measure<FanOutRow>(FanOutSql(row));
+  const fanOut = FirstRow<FanOutRow, FanOut>(measured, (counted) => ({
+    average: counted.average ?? 0,
+    max: counted.max ?? 0,
+    parentsWithoutChildren: counted.parentsWithoutChildren,
   }));
-  return { reference, fanOut };
+  return { reference: ReferenceOf(row), fanOut };
 }
 
 async function Inbound(references: Reference[]): Promise<InboundProfile[]> {
@@ -179,7 +174,7 @@ interface ProfilePlan {
   estimate: number | null;
   source: Source;
   columns: ProfiledColumn[];
-  outgoing: Reference[];
+  outgoing: ReferenceRow[];
   inbound: InboundProfile[];
   roles: ColumnRoles;
 }
@@ -192,9 +187,8 @@ async function PlanProfile(request: ProfileRequest): Promise<ProfilePlan> {
     ReadIndexes(row.oid),
     ReadReferences(row.oid),
   ]);
-  const references = referenceRows.map(ReferenceOf);
-  const outgoing = references.filter(
-    (reference) => reference.from.relation === relation,
+  const outgoing = referenceRows.filter(
+    ({ fromRelation }) => fromRelation === relation,
   );
   const { estimatedRows } = await EstimateOf(row);
   return {
@@ -205,13 +199,13 @@ async function PlanProfile(request: ProfileRequest): Promise<ProfilePlan> {
     columns: Selected(columns, request),
     outgoing,
     inbound: await Inbound(
-      references.filter((reference) => reference.to.relation === relation),
+      referenceRows
+        .filter(({ toRelation }) => toRelation === relation)
+        .map(ReferenceOf),
     ),
     roles: {
       keys: new Set(KeyFrom(indexes, columns)?.columns ?? []),
-      references: new Set(
-        outgoing.flatMap((reference) => reference.from.columns),
-      ),
+      references: new Set(outgoing.flatMap(({ fromColumns }) => fromColumns)),
     },
   };
 }
