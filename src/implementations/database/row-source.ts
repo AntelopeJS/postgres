@@ -477,6 +477,8 @@ export class ExternalRowSource implements RowSource {
       order: [column],
       bind: conversion,
       numeric: IsNumeric(descriptor),
+      ordered:
+        descriptor.kind.kind === "timestamp" ? descriptor.value : undefined,
       type: descriptor.castType,
     };
     return { ...value, native };

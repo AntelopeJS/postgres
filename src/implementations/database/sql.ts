@@ -51,6 +51,8 @@ export interface NativeOperand {
   /** `once` has a composite key decoded once per statement, and not once per row compared. */
   bind: (other: string, operator: string, once?: boolean) => string;
   numeric: boolean;
+  /** The column's reading where it keeps the column's order, so `min` and `max` read it once. */
+  ordered?: (column: string) => string;
   /** The column's type as `format_type` spells it; two operands of one type compare bare. */
   type: string;
 }
