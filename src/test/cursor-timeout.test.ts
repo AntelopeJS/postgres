@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { Pool } from "pg";
 
 import { ConnectionConfig } from "../config";
-import { Query } from "../connection";
+import { GuardHeldClient, Query } from "../connection";
 import { ReadCursorBatch } from "../implementations/database/cursors";
 import { WaitUntil } from "./indexes-fixture";
 import { NextReqId } from "./unit/cursors-fixture";
@@ -44,7 +44,7 @@ describe("a cursor whose FETCH outlasts the pool's query_timeout", () => {
         sql: SLOW_SQL,
         params: [],
         decode: (rows) => rows,
-        acquire: () => pool.connect(),
+        acquire: () => pool.connect().then(GuardHeldClient),
       }),
     ).catch(String);
     expect(outcome).to.contain("Query read timeout");
