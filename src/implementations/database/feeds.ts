@@ -163,6 +163,7 @@ interface FeedState extends FencedFeed {
   end?: FeedEnd;
   wake?: () => void;
   woken: boolean;
+  failedPolls: number;
   ending: Promise<void>;
   endNow: () => void;
   env: FeedEnvironment;
@@ -290,6 +291,7 @@ function Registered(reqId: number, env?: FeedEnvironment): FeedState {
     fenceDueAt: 0,
     buffer: [],
     woken: false,
+    failedPolls: 0,
     full: false,
     ending,
     endNow,
@@ -431,6 +433,7 @@ async function Poll(
   if (isFenceDue) {
     state.fenceDueAt = startedAt + options.changePollIntervalMs;
   }
+  state.failedPolls = 0;
 }
 
 function ScannedTo(row: PollRow): bigint | undefined {
@@ -508,7 +511,8 @@ function Ended(end: FeedEnd): unknown[] {
 
 /**
  * Answers the events of one poll, waiting for as long as it takes for at least one, with a
- * transient failure retried not fatal. A poll that delivers anything hands it over at once, never
+ * transient failure retried not fatal: after a full batch the first failure is retried at once, and
+ * a second in a row waits like a quiet poll. A poll that delivers anything hands it over at once, never
  * waiting for `changeBatchSize` events.
  * The poll is raced against the feed's own ending, since `pool.end()` abandons queued acquisitions.
  */
@@ -536,10 +540,12 @@ async function Advance(
     await Promise.race([
       Poll(reqId, state, options).catch((err: unknown) => {
         Logger.Warn(POLL_FAILED, err);
+        state.failedPolls++;
       }),
       state.ending,
     ]);
-    if (state.buffer.length === EMPTY && !state.end && !state.full) {
+    const isRetryDue = state.full && state.failedPolls < 2;
+    if (state.buffer.length === EMPTY && !state.end && !isRetryDue) {
       await Waited(state, options);
     }
   }

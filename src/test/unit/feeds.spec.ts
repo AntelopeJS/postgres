@@ -7,7 +7,9 @@ import { CloseCursor, ReadCursor } from "../../implementations/database/query";
 import {
   CloseAllFeeds,
   CloseOneFeed,
+  type FeedEnvironment,
   IsRegisteredFeed,
+  type LoggedEvent,
 } from "../../implementations/database/feeds";
 import {
   EPOCH,
@@ -312,6 +314,70 @@ describe("a quiet change feed", () => {
       );
       expect(events).to.have.lengthOf(1);
       expect(events[0]).to.have.nested.property("newValue._id", "late");
+    });
+  });
+});
+
+/** Rejects the polls `fails` names a macrotask later, as a lost connection does, and answers the rest. */
+function Failing(
+  env: FeedEnvironment,
+  fails: (poll: number) => boolean,
+): FeedEnvironment & { polls: () => number } {
+  let polls = 0;
+  return {
+    ...env,
+    read: (sql, params) =>
+      fails(++polls)
+        ? new Promise((_, reject) => {
+            setImmediate(() => reject(new Error("connection lost")));
+          })
+        : env.read(sql, params),
+    polls: () => polls,
+  };
+}
+
+const FULL_EVENT: LoggedEvent = {
+  op: "added",
+  old: ABSENT,
+  new: Side({ _id: "full" }),
+};
+
+describe("a change feed that cannot reach the database", () => {
+  it("does not poll in a tight loop while every poll after a full batch fails", async () => {
+    const { read } = Reader([
+      { scanned_to: "0" },
+      { scanned_to: "1", events: [FULL_EVENT] },
+    ]);
+    const env = Failing(read, (poll) => poll > 2);
+    const options = { changeBatchSize: 1, changePollIntervalMs: 60_000 };
+    await Feed(async (reqId) => {
+      await WithOptions(options, () => Step(reqId, env));
+      const pending = WithOptions(options, () => Step(reqId, env));
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+      expect(env.polls()).to.equal(4);
+      await CloseOneFeed(reqId);
+      expect(await pending).to.deep.equal([]);
+    });
+  });
+
+  it("retries one failed poll after a full batch without waiting for the interval", async () => {
+    const { read } = Reader([
+      { scanned_to: "0" },
+      { scanned_to: "1", events: [FULL_EVENT] },
+      {
+        scanned_to: "2",
+        events: [{ op: "added", old: ABSENT, new: Side({ _id: "after" }) }],
+      },
+    ]);
+    const env = Failing(read, (poll) => poll === 3);
+    const options = { changeBatchSize: 1, changePollIntervalMs: 60_000 };
+    await Feed(async (reqId) => {
+      await WithOptions(options, () => Step(reqId, env));
+      const events = await Promise.race([
+        WithOptions(options, () => Step(reqId, env)),
+        new Promise((resolve) => setTimeout(resolve, SETTLE_MS, "waiting")),
+      ]);
+      expect(events).to.have.nested.property("[0].newValue._id", "after");
     });
   });
 });

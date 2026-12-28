@@ -44,7 +44,7 @@ The stages accepted before `changes()` are `filter`, `map`, `pluck`, `without`, 
 
 ## Feeds never time out
 
-A quiet table and an abandoned consumer look the same to the adapter. Both sit on a read that has not been answered, and a feed holds no connection to reclaim. Only two things end a feed: you close it, or it hits one of the two losses above. The adapter retries a transient connection failure instead of ending the feed, because reading again from the watermark is idempotent.
+A quiet table and an abandoned consumer look the same to the adapter. Both sit on a read that has not been answered, and a feed holds no connection to reclaim. Only two things end a feed: you close it, or it hits one of the two losses above. The adapter retries a transient connection failure instead of ending the feed, because reading again from the watermark is idempotent. After a full batch it retries the first failure at once. After any other failure it waits for `changePollIntervalMs` or a notification before it reads again.
 
 ## What a feed cannot see
 
