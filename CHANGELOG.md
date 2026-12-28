@@ -1,5 +1,74 @@
 # Changelog
 
+## v0.5.0
+
+[compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.15...v0.5.0)
+
+### 🔥 Performance
+
+- **query:** Read a field where it is stored in a filter or a sort after a map ([#206](https://github.com/AntelopeJS/postgres/pull/206))
+- **cursors:** End a cursor in one round trip ([#215](https://github.com/AntelopeJS/postgres/pull/215))
+- **external:** Profile a table with 60% fewer round trips ([#216](https://github.com/AntelopeJS/postgres/pull/216))
+- **query:** Send half the bytes for a sliced update or delete ([#217](https://github.com/AntelopeJS/postgres/pull/217))
+- **external:** Read all the declared tables of a schema at once ([#220](https://github.com/AntelopeJS/postgres/pull/220))
+- **external:** Serve min and max of a date column from its index ([#222](https://github.com/AntelopeJS/postgres/pull/222))
+- **feeds:** Read the change log once per event instead of twice ([#229](https://github.com/AntelopeJS/postgres/pull/229))
+- **catalog:** List and describe tables without a read per table ([#230](https://github.com/AntelopeJS/postgres/pull/230))
+- **writes:** Keep the connection after a duplicate key ([#231](https://github.com/AntelopeJS/postgres/pull/231))
+- **feeds:** Open a feed without locking a table that has its triggers ([#232](https://github.com/AntelopeJS/postgres/pull/232))
+- Open a database connection with one round trip less ([#234](https://github.com/AntelopeJS/postgres/pull/234))
+- **feeds:** Leave an idle database alone when no table is watched ([#233](https://github.com/AntelopeJS/postgres/pull/233))
+- **schema:** Start faster by reading all the tables of a schema at once ([#205](https://github.com/AntelopeJS/postgres/pull/205))
+- Run the first query sooner after a process starts ([#204](https://github.com/AntelopeJS/postgres/pull/204))
+- **feeds:** Log a large update fast after a small one in the same session ([#214](https://github.com/AntelopeJS/postgres/pull/214))
+- **query:** Match many getAll keys through one list decoded once ([#210](https://github.com/AntelopeJS/postgres/pull/210))
+- **query:** Sort and cut a page before building its documents ([#218](https://github.com/AntelopeJS/postgres/pull/218))
+- **cursors:** Answer the first rows of a cursor in one round trip ([#221](https://github.com/AntelopeJS/postgres/pull/221))
+- **union:** Filter, sort and aggregate a union without building each row's document ([#211](https://github.com/AntelopeJS/postgres/pull/211))
+- **external:** Serve joins and lookups between columns from the index of the key ([#212](https://github.com/AntelopeJS/postgres/pull/212))
+- **feeds:** Read a backlog of events without building documents in PostgreSQL ([#213](https://github.com/AntelopeJS/postgres/pull/213))
+- **schema:** Read the catalog once for every schema a process starts with ([#209](https://github.com/AntelopeJS/postgres/pull/209))
+- **catalog:** List views without waiting for each estimate ([#239](https://github.com/AntelopeJS/postgres/pull/239))
+- **catalog:** Profile a table without waiting for each measure ([#238](https://github.com/AntelopeJS/postgres/pull/238))
+- **query:** Filter and sort a mapped record without building its documents ([#240](https://github.com/AntelopeJS/postgres/pull/240))
+- **query:** Use the index of a field read with a default of null ([#236](https://github.com/AntelopeJS/postgres/pull/236))
+- **query:** Read a final pluck as columns ([#241](https://github.com/AntelopeJS/postgres/pull/241))
+- **external:** Write a row in one round trip when its values fit ([#242](https://github.com/AntelopeJS/postgres/pull/242))
+
+### 🩹 Fixes
+
+- Repair the defects found in a full review ([#202](https://github.com/AntelopeJS/postgres/pull/202))
+- Store what an upsert, a replace and a column type change should ([#203](https://github.com/AntelopeJS/postgres/pull/203))
+- **feeds:** Pause between polls while the database cannot be reached ([#219](https://github.com/AntelopeJS/postgres/pull/219))
+- **cursors:** End every read that starts during a shutdown, and open a cursor first read late ([#224](https://github.com/AntelopeJS/postgres/pull/224))
+- **catalog:** Measure references across dotted schemas and column types ([#225](https://github.com/AntelopeJS/postgres/pull/225))
+- **group:** Read the distinct rows in every stage after a distinct in a group ([#226](https://github.com/AntelopeJS/postgres/pull/226))
+- **query:** Answer numbers at the edge of a double, and guard filters after a map ([#227](https://github.com/AntelopeJS/postgres/pull/227))
+- **cursors:** Give the connection back with the last batch ([#235](https://github.com/AntelopeJS/postgres/pull/235))
+- **update:** Drop the earlier value of a field from the overflow document ([#223](https://github.com/AntelopeJS/postgres/pull/223))
+- **probe:** Refuse a Unix socket and answer a malformed URL as refused ([#237](https://github.com/AntelopeJS/postgres/pull/237))
+- **connection:** Refuse the queries still waiting when the pool ends ([#244](https://github.com/AntelopeJS/postgres/pull/244))
+- **external:** Find the row a number key points at once the rows are reshaped ([#243](https://github.com/AntelopeJS/postgres/pull/243))
+- **deps:** Move to interface-database 0.5 ([#246](https://github.com/AntelopeJS/postgres/pull/246))
+
+### 📖 Documentation
+
+- Link the shared security policy and code of conduct, and restore an unset TZ in a test ([#228](https://github.com/AntelopeJS/postgres/pull/228))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#201](https://github.com/AntelopeJS/postgres/pull/201))
+- **deps:** Update pnpm to v10.34.10 ([#207](https://github.com/AntelopeJS/postgres/pull/207))
+- **deps:** Update non-major dependencies ([#208](https://github.com/AntelopeJS/postgres/pull/208))
+
+### ✅ Tests
+
+- Remove the tests that cannot fail or repeat another, and shorten the longest one ([#245](https://github.com/AntelopeJS/postgres/pull/245))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.4.15
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.14...v0.4.15)

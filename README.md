@@ -51,7 +51,7 @@ export default defineConfig({
       source: {
         type: "package",
         package: "@antelopejs/postgres",
-        version: ">=0.4.0 <0.5.0",
+        version: "~0.5.0",
       },
       config: {
         url: "postgres://postgres@localhost:5432/my-project",
