@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 
 import { Logger } from "../../logger";
 import { ReadTables } from "./introspect";
+import { ShareReads } from "./shared-read";
 import { SchemaName } from "./identifier";
 import type { TablePlan } from "./ddl";
 import { PlanIndexStatements } from "./convergence";
@@ -53,6 +54,8 @@ const INDEX_BUILD_STOPPED = new Error(
   "PostgreSQL index build stopped: the adapter is disconnecting",
 );
 
+const ReadShared = ShareReads(INDEXES_LOCK_NAMESPACE);
+
 const indexBuilds = new Set<IndexBuild>();
 const indexPhases = new Set<Promise<void>>();
 
@@ -86,6 +89,21 @@ async function PlanIndexPhase(
     }
   }
   return tables;
+}
+
+/** Whether the read shared by every schema that is starting shows this one's indexes all built. */
+async function AreIndexesConverged(
+  schemaName: string,
+  plans: readonly TablePlan[],
+): Promise<boolean> {
+  const tables = await ReadShared(schemaName);
+  return plans.every((plan) => {
+    const actual = tables?.get(plan.table);
+    return (
+      actual !== undefined &&
+      PlanIndexStatements(schemaName, plan, actual, false).length === 0
+    );
+  });
 }
 
 /**
@@ -195,6 +213,9 @@ async function RunQueuedIndexPhase(
   indexBuilds.add(build);
   try {
     await Promise.allSettled([previous]);
+    if (await AreIndexesConverged(schemaName, plans)) {
+      return;
+    }
     await RetryWhileLocked(async () => {
       if (build.isStopping) {
         throw INDEX_BUILD_STOPPED;
@@ -215,6 +236,8 @@ async function RunQueuedIndexPhase(
  * whether an index exists yet. The answer rejects when a build fails, which is also logged, or when
  * a disconnect stops it. A caller may ignore it: whatever the phase left behind is repaired by the
  * next registration.
+ *
+ * A schema whose indexes {@link ShareReads} shows all built is done there, on no client of its own.
  *
  * Every index is built with `CREATE INDEX CONCURRENTLY`, so writes keep flowing while it builds,
  * and an index a failed build left `INVALID` is dropped and built again. The phase is serialized
