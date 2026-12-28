@@ -46,6 +46,7 @@ const INSTANCE = "one";
 const ROW_COUNT = 20000;
 const DISTINCT_NAMES = 50;
 const SEED_TIMEOUT_MS = 60_000;
+const PAGE = 20;
 
 const DEFINITION: SchemaDefinition = {
   people: { fields: { name: "string" }, indexes: { name: {} } },
@@ -123,6 +124,20 @@ describe("a query over an indexed column", () => {
         .group("key", (rows, key) => ({ key, count: rows.count() })),
     );
     expect(nodes).to.not.include("Subquery Scan");
+  });
+
+  it("filters a mapped record on its columns, and sorts a page of it through the index", async () => {
+    const mapped = People().map((doc) => ({
+      id: doc.key("_id"),
+      label: doc.key("name"),
+    }));
+    const filtered = await PlanNodes(
+      mapped.filter((row) => row.key("label").eq("name-001")),
+    );
+    expect(filtered).to.not.include("Subquery Scan");
+    const page = await PlanNodes(mapped.orderBy("label").slice(0, PAGE));
+    expect(page).to.include("Index Scan");
+    expect(page).to.not.include("Sort");
   });
 
   it("reads the minimum through the index, not by scanning every row", async () => {

@@ -371,13 +371,13 @@ export class JsonRowSource implements RowSource {
   }
 }
 
-/** A number as a json document answers it: json spells no `NaN` and no infinity, so they are NULL. */
+/** A number as a json document answers it: `NaN` and the infinities are NULL, and `-0` is `0`. */
 export function FiniteNumber(value: Compiled): Compiled {
   if (value.type.kind !== "float") {
     return value;
   }
   return {
-    sql: `(CASE WHEN abs(${value.sql}) < 'Infinity' THEN ${value.sql} END)`,
+    sql: `(CASE WHEN abs(${value.sql}) < 'Infinity' THEN ${value.sql} + 0 END)`,
     type: value.type,
   };
 }

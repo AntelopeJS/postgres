@@ -24,6 +24,7 @@ import {
   type DocumentMember,
   type RowSource,
 } from "./row-source";
+import type { Overlay } from "./document-source";
 import { ARRAY_TYPEOF, HeldOnce, OBJECT_TYPEOF, TextArray } from "./jsonb";
 import { FIRST_OPERAND, FieldNames, FieldOf, RequireOperand } from "./stage";
 import {
@@ -76,8 +77,12 @@ const MapStage: PipelineStage = (relation, stage, context) => {
   const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
   const body = DecodeFunction(mapper, context, [prepared.source]);
   const value = RequireOperand(body, stage, FIRST_OPERAND);
-  const mapped = SetProjection(prepared, value);
-  mapped.mappedRecord = value.parts?.names ? value : undefined;
+  const mappedRecord = value.parts?.names ? value : undefined;
+  const mapped =
+    mappedRecord && OpenMembers(prepared)
+      ? SetOverlay(prepared, value, undefined, MembersOf(value))
+      : SetProjection(prepared, value);
+  mapped.mappedRecord = mappedRecord;
   return mapped;
 };
 
@@ -114,7 +119,6 @@ function MergeRecord(
   );
   assert(merged, "A record always decodes to a document");
   const document = CurrentValue(relation);
-  const names = merged.parts?.names ?? [];
   return SetOverlay(
     relation,
     {
@@ -122,7 +126,14 @@ function MergeRecord(
       type: MergeKeyTypes(document.type, merged.type),
     },
     below,
-    new Map(names.map((name, index) => [name, merged.parts?.values[index]])),
+    MembersOf(merged),
+  );
+}
+
+function MembersOf(record: Compiled): Overlay {
+  const names = record.parts?.names ?? [];
+  return new Map(
+    names.map((name, index) => [name, record.parts?.values[index]]),
   );
 }
 

@@ -338,13 +338,14 @@ export function IsRepeatable(sql: string): boolean {
 }
 
 /**
- * Projects a document made by overlaying members on the one `below` reads, and keeps every member
- * readable where it is, so that a later filter or sort builds no document to read one key.
+ * Projects a document made by overlaying members on the one `below` reads, or of those members alone
+ * without one, and keeps every member readable where it is, so that a later filter or sort builds no
+ * document to read one key.
  */
 export function SetOverlay(
   relation: Relation,
   document: Compiled,
-  below: RowSource,
+  below: RowSource | undefined,
   overlay: Overlay,
 ): Relation {
   const under = relation.computedUnder ?? relation.where.join(" AND ");

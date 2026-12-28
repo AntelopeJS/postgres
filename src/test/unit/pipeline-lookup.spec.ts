@@ -30,9 +30,6 @@ const LATERAL_ALIAS = "t2";
 const COLLECTED_ALIAS = "t2";
 const COLLECTED_LATERAL_ALIAS = "t3";
 
-const WRAP_ALIAS = "t1";
-const WRAPPED_LATERAL_ALIAS = "t3";
-
 const CHAINED_LATERAL_ALIAS = "t4";
 
 /** A plucked other query keeps its own root alias: the correlation goes under the projection. */
@@ -344,14 +341,13 @@ describe("a lookup over a relation that has already chosen its rows", () => {
     ]);
   });
 
-  it("wraps a relation a map already projected, and reads its value column", () => {
+  it("reads the member of a record a map already projected from its column, without a wrap", () => {
     const { relation } = Apply(MappedLookup());
-    expect(relation.alias).to.equal(WRAP_ALIAS);
-    expect(relation.joins[0].from).to.contain(
-      `"${WRAP_ALIAS}"."value" -> 'label'`,
-    );
+    expect(relation.from).to.equal(TABLE);
+    expect(relation.alias).to.equal(ROOT_ALIAS);
+    expect(relation.joins[0].from).to.contain(MATCHING_NAME);
     expect(relation.joins.map((join) => join.alias)).to.deep.equal([
-      WRAPPED_LATERAL_ALIAS,
+      LATERAL_ALIAS,
     ]);
   });
 
