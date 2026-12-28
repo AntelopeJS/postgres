@@ -1,4 +1,5 @@
 import type { ColumnDescriptor, NativeFamily } from "./external-types";
+import type { Member } from "./member";
 import { QuoteLiteral } from "./sql";
 import type { SqlType } from "./types";
 
@@ -73,4 +74,39 @@ export function CheckFor(
   descriptor: ColumnDescriptor,
 ): string | undefined {
   return CHECKS[descriptor.kind.kind]?.[descriptor.family]?.(value, descriptor);
+}
+
+const SIZED_TEXT = /^character(?: varying)?\((\d+)\)$/;
+const SIZED_NUMERIC = /^numeric\((\d+),(\d+)\)$/;
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
+/**
+ * Whether a constant passes its {@link CheckFor} beyond doubt, so PostgreSQL need not be asked:
+ * a text with no NUL and no more bytes than its column takes characters, a uuid of the `uuid` type
+ * itself, an integer within its type, or a number at least one below the bound of its `numeric`,
+ * which rounds it to its scale. `false` says nothing about the value.
+ */
+export function SurelyFits(raw: Member, descriptor: ColumnDescriptor): boolean {
+  const { kind, family, native, castType } = descriptor;
+  if (kind.kind === "text" && raw.kind === "text") {
+    const size = SIZED_TEXT.exec(native)?.[1];
+    return native === "uuid"
+      ? UUID.test(raw.value)
+      : size !== undefined &&
+          !raw.value.includes("\0") &&
+          Buffer.byteLength(raw.value) <= Number(size);
+  }
+  if (kind.kind !== "float" || raw.kind !== "number") {
+    return false;
+  }
+  if (family === "int" || family === "int8") {
+    const limit = Number(INTEGER_LIMITS.get(castType) ?? BIGINT_LIMIT);
+    return Number.isInteger(raw.value) && Math.abs(raw.value) < limit;
+  }
+  const [, precision, scale] = SIZED_NUMERIC.exec(native) ?? [];
+  return native === "numeric"
+    ? Number.isFinite(raw.value)
+    : precision !== undefined &&
+        Math.abs(raw.value) <
+          Number(`1e${Number(precision) - Number(scale)}`) - 1;
 }

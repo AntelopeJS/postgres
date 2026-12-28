@@ -18,7 +18,7 @@ import {
   ReadOnlyReason,
   WritingFor,
 } from "./external-types";
-import { CheckFor } from "./external-checks";
+import { CheckFor, SurelyFits } from "./external-checks";
 import {
   type AssertedKey,
   type ExternalAssignment,
@@ -226,9 +226,10 @@ function DocumentOf(stage: QueryStage): DocumentView {
 }
 
 /**
- * The checks a write's constant values must pass before it runs, as one `SELECT` with a ledger of
- * its own: each failure names the field, its column type and the value, which PostgreSQL's own
- * error for the same value would not.
+ * The checks a write's constant values must pass before it runs, for each value {@link SurelyFits}
+ * cannot prove, as one `SELECT` with a ledger of its own: each failure names the field, its column
+ * type and the value, which PostgreSQL's own error for the same value would not. With no such
+ * value there is no `SELECT`.
  */
 function Validation(
   checks: ValueCheck[],
@@ -240,7 +241,10 @@ function Validation(
   const sibling = context.sibling();
   const conditions: string[] = [];
   const failures: string[] = [];
-  for (const check of checks.filter((each) => CheckFor("", each.descriptor))) {
+  for (const check of checks.filter(
+    ({ raw, descriptor }) =>
+      CheckFor("", descriptor) && !SurelyFits(raw, descriptor),
+  )) {
     const decoded = DecodeValue(check.raw, sibling);
     assert(decoded, "A checked value is never undefined, so it always decodes");
     const value = WrittenAs(
