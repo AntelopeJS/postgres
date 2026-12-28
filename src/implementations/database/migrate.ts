@@ -3,6 +3,7 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../logger";
 import { ReadTables } from "./introspect";
+import { ShareReads } from "./shared-read";
 import { SchemaName, TableName } from "./identifier";
 import { REGISTRY_SCHEMA } from "./utils";
 import type { SchemaModel } from "./fields";
@@ -15,7 +16,7 @@ import {
 } from "./changes";
 import { GetPool, Query } from "../../connection";
 import { BuildSchemaPlan, CreateSchemaSql, type TablePlan } from "./ddl";
-import { PlanTable } from "./convergence";
+import { type ActualTable, PlanTable } from "./convergence";
 import { WakeReaper } from "./reaper";
 import {
   InTransaction,
@@ -55,6 +56,10 @@ const BOOTSTRAP_STATEMENTS: readonly string[] = [
 const MEMO_SEPARATOR = "\u0000";
 
 const NOTHING_TO_CONVERGE = 0;
+
+const ABSENT_TABLE: ActualTable = { columns: [], indexes: [] };
+
+const ReadShared = ShareReads(TABLES_LOCK_NAMESPACE);
 
 const warned = new Set<string>();
 let registryReady: Promise<void> | undefined;
@@ -220,19 +225,17 @@ function SeedStatements(schemaName: string): string[] {
   return [CreateSchemaSql(schemaName)];
 }
 
-async function PlanSchema(
-  client: PoolClient,
+function PlanSchema(
   schemaName: string,
   plans: readonly TablePlan[],
+  actuals: readonly ActualTable[],
   mode: MigrationMode,
-): Promise<SchemaChanges> {
+): SchemaChanges {
   const merged: SchemaChanges = {
     alteredTables: [],
     statements: SeedStatements(schemaName),
     warnings: [],
   };
-  const names = plans.map((plan) => plan.table);
-  const actuals = await ReadTables(client, schemaName, names);
   for (const [position, plan] of plans.entries()) {
     const actual = actuals[position];
     const table = PlanTable(schemaName, plan, actual, mode);
@@ -273,7 +276,9 @@ function ConvergeTablesLocked(
       return true;
     }
     const mode = GetOptions().migrations;
-    const changes = await PlanSchema(client, schemaName, plans, mode);
+    const names = plans.map((plan) => plan.table);
+    const actuals = await ReadTables(client, schemaName, names);
+    const changes = PlanSchema(schemaName, plans, actuals, mode);
     if (!(await TryTableLocks(client, schemaName, changes.alteredTables))) {
       return false;
     }
@@ -285,12 +290,40 @@ function ConvergeTablesLocked(
 }
 
 /**
+ * Whether the read shared by every schema that is starting shows nothing to apply to this one. A
+ * definition with no table is never shown converged, since its PostgreSQL schema may be missing.
+ */
+async function IsConverged(
+  schemaName: string,
+  plans: readonly TablePlan[],
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const tables = await ReadShared(schemaName);
+  if (!tables || plans.length === 0) {
+    return false;
+  }
+  if (!isCurrent()) {
+    return true;
+  }
+  const actuals = plans.map((plan) => tables.get(plan.table) ?? ABSENT_TABLE);
+  const mode = GetOptions().migrations;
+  const changes = PlanSchema(schemaName, plans, actuals, mode);
+  if (changes.statements.length > SeedStatements(schemaName).length) {
+    return false;
+  }
+  WarnOnce(changes.warnings);
+  return true;
+}
+
+/**
  * Brings a registered schema's PostgreSQL schema, tables and columns in line with its definition,
  * and answers the table plans `BuildIndexes` converges the secondary indexes from.
  *
  * The desired plan is a pure function of the definition, so it is built once up front and the
  * retried region is introspect, diff and apply — only the catalog state can go stale between
  * attempts.
+ *
+ * A schema that {@link ShareReads} shows converged is done there, without a transaction of its own.
  *
  * Processes converging the same schema take turns through a transaction-scoped advisory lock per
  * schema, awaited with `pg_advisory_xact_lock`, and the one that goes second re-reads the catalog
@@ -319,6 +352,9 @@ export async function ConvergeTables(
   const schemaName = SchemaName(schemaId);
   const plans = BuildSchemaPlan(schema, model);
   await EnsureRegistry();
+  if (await IsConverged(schemaName, plans, isCurrent)) {
+    return plans;
+  }
   await RetryWhileLocked(() =>
     RetryOnDuplicateObject(() =>
       ConvergeTablesLocked(schemaName, plans, isCurrent),
