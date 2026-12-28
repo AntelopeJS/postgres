@@ -4,6 +4,15 @@
 
 [compare changes](https://github.com/AntelopeJS/postgres/compare/v0.4.15...v0.5.0)
 
+### ⚠️ Upgrade notes
+
+- On an external table, an insert, update or replace whose values the module can prove fit now sends the write as its first statement, with no check before it. A connection lost at that moment can leave the row written, so a blind retry can insert it twice. Check whether the row is stored before you retry such a write.
+- On an external table, a `lookup` whose key is declared `number` now finds the `_id` of an integer or `numeric` key column of another type, also after a `map`, another `lookup`, or a `slice` then a `filter`. A key declared `string` now finds a column declared `number`. Code that relied on the `null` these answered now gets a row.
+- A query that waits for a pooled connection when `destroy()` or a reload ends the pool now rejects with `the PostgreSQL pool ended before it had a connection to give, so nothing ran`. It used to wait forever. Nothing of it ran, so you can send it again.
+- A final `pluck` of a date before year 1, after year 9999 or infinite now answers a `Date` or `Infinity`, as a read of the whole row does, not PostgreSQL's text such as `"infinity"`.
+- `probe()` now refuses a URL whose host is a Unix socket, a path that starts with `/`, as `refused` with `other`, before it connects. Probe over a TCP host instead. The `url` of an instance can still name a socket.
+- `probe()` now answers a URL that `pg` cannot parse, such as one with a port out of range, as `refused` with `other`, not `unreachable`.
+
 ### 🔥 Performance
 
 - **query:** Read a field where it is stored in a filter or a sort after a map ([#206](https://github.com/AntelopeJS/postgres/pull/206))
