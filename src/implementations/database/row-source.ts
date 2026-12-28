@@ -395,17 +395,17 @@ function CompositeOperand(
 ): NativeOperand {
   const columns = key.map((part) => column(part.column));
   const conversions = key.map((part) => ConversionFor(part) ?? Unconverted);
+  const parts = (other: string, operator: string) => {
+    const document = JsonKeyOf(other);
+    return conversions.map((convert, position) =>
+      convert(KeyPart(document, position, key.length), operator),
+    );
+  };
   return {
     sql: `ROW(${columns.join(", ")})`,
     order: columns,
-    bind: (other, operator, once) => {
-      const document = JsonKeyOf(other);
-      const parts = conversions.map((convert, position) => {
-        const part = convert(KeyPart(document, position, key.length), operator);
-        return once ? `(SELECT ${part})` : part;
-      });
-      return `ROW(${parts.join(", ")})`;
-    },
+    bind: (other, operator) => `ROW(${parts(other, operator).join(", ")})`,
+    parts,
     numeric: false,
     type: `record(${key.map((part) => part.castType).join(", ")})`,
   };

@@ -48,8 +48,9 @@ interface CompiledParts {
 export interface NativeOperand {
   sql: string;
   order: string[];
-  /** `once` has a composite key decoded once per statement, and not once per row compared. */
-  bind: (other: string, operator: string, once?: boolean) => string;
+  bind: (other: string, operator: string) => string;
+  /** The values that `bind` compares, one per column of a composite key. */
+  parts?: (other: string, operator: string) => string[];
   numeric: boolean;
   /** The column's type as `format_type` spells it; two operands of one type compare bare. */
   type: string;
