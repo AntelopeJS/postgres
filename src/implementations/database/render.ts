@@ -8,7 +8,7 @@ import {
   QualifiedColumn,
   QuoteIdentifier,
 } from "./sql";
-import type { SqlType } from "./types";
+import { IsJsonBacked, type SqlType } from "./types";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
 import { ColumnRowSource, ExternalNames, type RowSource } from "./row-source";
 import { DocumentRowSource } from "./document-source";
@@ -53,6 +53,21 @@ function SelectList(relation: Relation): string {
     return RowColumns(relation).join(", ");
   }
   return `${value.sql} AS ${QuoteIdentifier(OUTPUT_COLUMN)}`;
+}
+
+function PluckedColumn({ sql, type }: Compiled, index: number): string {
+  const cell = IsJsonBacked(type)
+    ? `(CASE WHEN ${sql} IS NOT NULL THEN jsonb_build_array(${sql}) END)`
+    : type.kind === "timestamp"
+      ? `floor(EXTRACT(EPOCH FROM ${sql}) * 1000)::double precision`
+      : sql;
+  return `${cell} AS ${QuoteIdentifier(`${OUTPUT_COLUMN}${index}`)}`;
+}
+
+function ReadList(relation: Relation): string {
+  return (
+    relation.plucked?.map(PluckedColumn).join(", ") ?? SelectList(relation)
+  );
 }
 
 type ClauseBuilder = (relation: Relation) => string | undefined;
@@ -197,7 +212,8 @@ export function Render(
 
 /**
  * Renders the statement a read sends, which chooses a bounded page before it projects it, so only
- * the rows of the page compute their value.
+ * the rows of the page compute their value. A final `pluck` over table columns selects one column per
+ * member, which {@link Relation.plucked} lists, rather than its document.
  *
  * The page keeps every fragment of {@link Render} under the same alias and selects its whole row,
  * so the projection reads the columns it read before. A join, a group, a `DISTINCT` or an
@@ -213,10 +229,10 @@ export function RenderRead(relation: Relation): string {
     relation.groupBy.length === 0 &&
     !relation.origin?.model.external;
   if (!paged) {
-    return Render(relation);
+    return Render(relation, ReadList(relation));
   }
   const page = Render(relation, `${QuoteIdentifier(relation.alias)}.*`);
-  return `SELECT ${SelectList(relation)} FROM ${FromItem(`(${page})`, relation.alias)}`;
+  return `SELECT ${ReadList(relation)} FROM ${FromItem(`(${page})`, relation.alias)}`;
 }
 
 /** The bound that skips no row and keeps the planner from pulling a subselect up into its parent. */
