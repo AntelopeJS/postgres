@@ -1,7 +1,7 @@
 import {
+  type ColumnOperand,
   type Compiled,
   JSON_NULL,
-  type NativeOperand,
   QuoteLiteral,
 } from "./sql";
 import {
@@ -218,6 +218,8 @@ export function UnifyAll(types: SqlType[]): SqlType {
  * `NativeOperand`). When it meets an operand of its own declared kind, the column stays bare and
  * that operand is converted to the column's type for `operator` instead, which is what lets the
  * database's own index serve the comparison; two such columns of one native type compare bare.
+ * An equality also compares bare two columns of one declared kind that share their operators, such
+ * as an `int` and a `bigint`, and one that a subselect carries beside its value.
  * Anything else compares by value, as every owned column does.
  */
 export function UnifyOperands(
@@ -227,7 +229,8 @@ export function UnifyOperands(
 ): CompiledPair {
   const type = Unify(left.type, right.type);
   const pair = { left: Cast(left, type), right: Cast(right, type), type };
-  return NativePair(left, right, pair, operator);
+  const native = NativePair(left, right, pair, operator);
+  return operator === EQUALITY ? ColumnPair(left, right, native) : native;
 }
 
 const EQUALITY = "=";
@@ -240,8 +243,30 @@ const MIRRORED = new Map([
   ["<=", ">="],
 ]);
 
-function NativeSide(native: NativeOperand, type: SqlType): Compiled {
+function NativeSide(native: ColumnOperand, type: SqlType): Compiled {
   return { sql: native.sql, type };
+}
+
+/** The pair with both columns bare where one operator compares them, and as it was otherwise. */
+function ColumnPair(
+  left: Compiled,
+  right: Compiled,
+  pair: CompiledPair,
+): CompiledPair {
+  const own = left.native ?? left.carried;
+  const other = right.native ?? right.carried;
+  if (
+    !own ||
+    own.operators !== other?.operators ||
+    left.type.kind !== right.type.kind
+  ) {
+    return pair;
+  }
+  return {
+    ...pair,
+    left: NativeSide(own, pair.type),
+    right: NativeSide(other, pair.type),
+  };
 }
 
 function NativePair(

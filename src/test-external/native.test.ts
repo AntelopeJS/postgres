@@ -107,6 +107,20 @@ describe("the indexes that serve reads of an external relation", () => {
     expect(await Plan(query)).to.contain("accounts_pkey");
   });
 
+  it("looks an int key up through the index of a bigint key", async () => {
+    const query = Table("accounts")
+      .slice(0, 3)
+      .lookup(Table("w_big"), "score", "id");
+    expect(await Plan(query)).to.contain("w_big_pkey");
+  });
+
+  it("looks a text key up through the index of a uuid key", async () => {
+    const query = Table("accounts")
+      .slice(0, 3)
+      .lookup(Table("events"), "name", "event_ref");
+    expect(await Plan(query)).to.contain("events_ref");
+  });
+
   it("ranges over a naive timestamp through its own index", async () => {
     const query = Table("contacts").filter((row) =>
       row

@@ -246,7 +246,10 @@ function OverSubselect(relation: Relation, alias: string): Relation {
     return UnionRelation(from, alias, source.over(alias));
   }
   const origin = RequireOrigin(relation);
-  return TableRelation(`(${Render(relation)})`, alias, origin, "output");
+  const carried = relation.distinct ? [] : (source.carries?.() ?? []);
+  const selected = [SelectList(relation), ...carried].join(", ");
+  const reads = carried.length > 0 ? "carried" : "output";
+  return TableRelation(`(${Render(relation, selected)})`, alias, origin, reads);
 }
 
 /**
@@ -265,7 +268,8 @@ function OverSubselect(relation: Relation, alias: string): Relation {
  *
  * Row mode survives, because the rendered select list preserves the physical column names, which
  * is what keeps a filter after a slice reading a btree-indexed column, and the rows of a union keep
- * their columns for the same reason. `single` and the
+ * their columns for the same reason. An external relation's bare columns are carried beside its
+ * values, except through a `DISTINCT`, which they would count in. `single` and the
  * {@link AbsentValue} beside it carry through; `aggregated` does not, since the wrapping relation
  * is not itself an aggregate, and the remaining clauses — {@link Relation.joins} among them — are
  * already expressed in the rendered text.
