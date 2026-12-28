@@ -224,7 +224,7 @@ async function RunWrite(
 interface PickedRow {
   [INSTANCE_COLUMN]: string;
   [ID_COLUMN]: string;
-  key: string;
+  key?: string;
 }
 
 async function FillPicks(picks: RowPicks): Promise<number> {
@@ -233,7 +233,9 @@ async function FillPicks(picks: RowPicks): Promise<number> {
   for (const row of rows) {
     instances.add(row[INSTANCE_COLUMN]);
     picks.ids.push(row[ID_COLUMN]);
-    picks.keys.push(row.key);
+    if (row.key !== undefined) {
+      picks.keys.push(row.key);
+    }
   }
   for (const instance of instances) {
     picks.instances.push(instance);
