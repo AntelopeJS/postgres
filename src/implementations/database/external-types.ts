@@ -247,6 +247,17 @@ export function ReadingOf(
   return family ? READINGS[kind.kind][family] : undefined;
 }
 
+/** The same column read as another kind, or nothing where it is read so already or cannot be. */
+export function ReadAs(
+  descriptor: ColumnDescriptor,
+  kind: SqlType,
+): ColumnDescriptor | undefined {
+  const reading = READINGS[kind.kind][descriptor.family];
+  return reading && kind.kind !== descriptor.kind.kind
+    ? { ...descriptor, kind, value: reading.value }
+    : undefined;
+}
+
 function IsDeclaredKind(name: string): name is SqlType["kind"] {
   return Object.hasOwn(DECLARED_NAMES, name);
 }

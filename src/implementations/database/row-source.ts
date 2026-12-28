@@ -13,6 +13,7 @@ import {
   type ColumnDescriptor,
   ConversionFor,
   IsNumeric,
+  ReadAs,
 } from "./external-types";
 import {
   CarriedColumns,
@@ -45,6 +46,8 @@ import {
  */
 export interface RowSource {
   field(name: string, def?: Compiled): Compiled;
+  /** The field read from its column as another kind, where the source reaches one that has it. */
+  fieldAs?(name: string, kind: SqlType): Compiled | undefined;
   dynamicField(key: Compiled, def?: Compiled): Compiled;
   toJson(): Compiled;
   keyTypes(): KeyTypes | undefined;
@@ -480,7 +483,7 @@ export class ExternalRowSource implements RowSource {
 
   /** A column read through its descriptor, carrying the bare column for comparisons that can use it. */
   private native(descriptor: ColumnDescriptor): Compiled {
-    const column = this.column(descriptor.column);
+    const column = this.bare(descriptor.column);
     const value: Compiled = {
       sql: descriptor.value(column),
       type: descriptor.kind,
@@ -490,7 +493,7 @@ export class ExternalRowSource implements RowSource {
       return value;
     }
     const native: NativeOperand = {
-      ...OperandOf([descriptor], (name) => this.column(name)),
+      ...OperandOf([descriptor], (name) => this.bare(name)),
       order: [column],
       bind: conversion,
       numeric: IsNumeric(descriptor),
@@ -500,6 +503,25 @@ export class ExternalRowSource implements RowSource {
       type: descriptor.castType,
     };
     return { ...value, native };
+  }
+
+  /** The one column behind a name, where this source reaches it bare. */
+  private descriptor(name: string): ColumnDescriptor | undefined {
+    const { fields, external } = this.table;
+    const key = external?.key ?? [];
+    const declared = Object.hasOwn(fields, name)
+      ? fields[name].native
+      : undefined;
+    const found = name === ID_COLUMN && key.length === 1 ? key[0] : declared;
+    const reached =
+      found && (this.reads === "table" || this.passed.has(found.column));
+    return reached ? found : undefined;
+  }
+
+  public fieldAs(name: string, kind: SqlType): Compiled | undefined {
+    const descriptor = this.descriptor(name);
+    const read = descriptor && ReadAs(descriptor, kind);
+    return read && this.native(read);
   }
 
   private declared(name: string): Compiled {

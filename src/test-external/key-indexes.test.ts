@@ -204,6 +204,35 @@ describe("two external keys compared with each other", () => {
     expect(pairs).to.deep.equal([]);
   });
 
+  const CHILDREN_READ = {
+    "as they are stored": () => Page(),
+    "after a map": () => Page().map((child) => child.merge({ seen: true })),
+    "after another lookup": () =>
+      Page().lookup(Table("parents"), "parent", "_id"),
+    "after a slice and a filter": () =>
+      Page().filter((child) => child.key("spelled").ne("none")),
+  };
+
+  for (const [name, children] of Object.entries(CHILDREN_READ)) {
+    it(`looks rows up ${name} from an int read as a number to a bigint _id`, async () => {
+      const rows = await children()
+        .lookup(Table("parents"), "id", "_id")
+        .map((child) => child.key("id").key("label"))
+        .run();
+      expect(rows).to.deep.equal([1, 2, 3, 4, 5].map((id) => `parent ${id}`));
+    });
+  }
+
+  it("looks mapped rows up from an int _id to an int read as a number", async () => {
+    const rows = await Table("notes")
+      .orderBy("id")
+      .map((note) => ({ counter: note.key("_id") }))
+      .lookup(Table("counters"), "counter", "id")
+      .map((note) => note.key("counter").key("_id"))
+      .run();
+    expect(rows).to.deep.equal(["1", "2", "3", "4"]);
+  });
+
   it("finds a uuid by the text it reads as, and by no other spelling", async () => {
     const rows = await Table("notes")
       .orderBy("id")
