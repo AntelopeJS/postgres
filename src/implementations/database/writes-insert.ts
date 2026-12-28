@@ -5,7 +5,8 @@ import { TEXT } from "./types";
 import { PRIMARY_KEY_LIST } from "./ddl";
 import type { TableOrigin } from "./relation";
 import type { DecodingContext } from "./context";
-import { type Compiled, Param, QuoteIdentifier } from "./sql";
+import { TextArrayOf } from "./jsonb";
+import { type Compiled, Param, QuoteIdentifier, QuoteLiteral } from "./sql";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
 import {
   EXTRA_COLUMN,
@@ -17,6 +18,7 @@ import {
 import {
   ID_AS_KEY,
   MembersByColumn,
+  NameWhere,
   NoIdSupplied,
   type PayloadOptions,
   SplitPayload,
@@ -78,6 +80,8 @@ interface InsertRow {
   key: Compiled;
   values: Map<string, Compiled>;
   extra?: Compiled;
+  /** The declared fields given a value that their column may be unable to hold. */
+  doubtful: string[];
 }
 
 /**
@@ -117,7 +121,11 @@ function InsertRowOf(
     `An inserted row is keyed by the '${ID_COLUMN}' its payload supplied or by the one generated for it`,
   );
   values.delete(ID_COLUMN);
-  return { id, key, values, extra: split.extra };
+  const doubtful = split.named
+    .filter(({ given }) => given !== undefined)
+    .map(({ name }) => name)
+    .sort();
+  return { id, key, values, extra: split.extra, doubtful };
 }
 
 /**
@@ -147,9 +155,38 @@ function RowTuple(row: InsertRow, columns: string[], instance: string): string {
   return `(${values.join(", ")})`;
 }
 
+/**
+ * The names the merged overflow document drops: the fields written, whose earlier value it may hold.
+ * A value that its column cannot hold leaves the earlier one in place.
+ */
+function SupersededNames(
+  model: TableModel,
+  columns: string[],
+  doubtful: string[],
+): string[] {
+  return Object.entries(model.fields)
+    .filter(([, { column }]) => columns.includes(column))
+    .map(([name, { column }]) =>
+      doubtful.includes(name)
+        ? NameWhere(name, `${Excluded(column)} IS NOT NULL`)
+        : QuoteLiteral(name),
+    );
+}
+
+function ConflictExtra(
+  mode: ConflictMode,
+  superseded: readonly string[],
+): string {
+  return mode.everyColumn || superseded.length === 0
+    ? mode.extra
+    : `(${mode.extra} - ${TextArrayOf(superseded)})`;
+}
+
 function ConflictClause(
+  model: TableModel,
   columns: string[],
   mode: ConflictMode | undefined,
+  [{ doubtful }]: InsertRow[],
 ): string {
   if (!mode) {
     return "";
@@ -157,7 +194,8 @@ function ConflictClause(
   const assignments = columns.map((column) =>
     Assignment(column, Excluded(column)),
   );
-  assignments.push(Assignment(EXTRA_COLUMN, mode.extra));
+  const superseded = SupersededNames(model, columns, doubtful);
+  assignments.push(Assignment(EXTRA_COLUMN, ConflictExtra(mode, superseded)));
   return ` ON CONFLICT (${PRIMARY_KEY_LIST}) DO UPDATE SET ${assignments.join(", ")}`;
 }
 
@@ -189,12 +227,13 @@ function GroupStatement(plan: InsertPlan, rows: InsertRow[]): string {
     ? DeclaredColumns(model)
     : BatchColumns(model, rows);
   const tuples = rows.map((row) => RowTuple(row, columns, plan.instance));
-  return `${InsertInto(plan.origin, columns)} VALUES ${tuples.join(", ")}${ConflictClause(columns, plan.mode)}`;
+  return `${InsertInto(plan.origin, columns)} VALUES ${tuples.join(", ")}${ConflictClause(model, columns, plan.mode, rows)}`;
 }
 
 /**
  * The rows of a batch, split into the groups that can share one column list without lying.
- * Only `conflict: "update"` groups, so each `DO UPDATE` names the columns its own rows wrote.
+ * Only `conflict: "update"` groups, so each `DO UPDATE` names the columns its own rows wrote, and
+ * drops the same names from the overflow document.
  */
 function RowGroups(plan: InsertPlan, rows: InsertRow[]): InsertRow[][] {
   if (!plan.mode || plan.mode.everyColumn) {
@@ -202,7 +241,10 @@ function RowGroups(plan: InsertPlan, rows: InsertRow[]): InsertRow[][] {
   }
   const groups = new Map<string, InsertRow[]>();
   for (const row of rows) {
-    const signature = JSON.stringify(BatchColumns(plan.origin.model, [row]));
+    const signature = JSON.stringify([
+      BatchColumns(plan.origin.model, [row]),
+      row.doubtful,
+    ]);
     const group = groups.get(signature);
     if (group) {
       group.push(row);

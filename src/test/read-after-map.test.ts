@@ -35,6 +35,7 @@ const SCHEMA_ID = "read_after_map";
 const INSTANCE = "one";
 const LARGE = "large";
 const OVERFLOWING = "overflowing";
+const PAGED = "paged";
 const LARGE_ORDERS = 2000;
 const PAGE = 5;
 const FLOOR = 5;
@@ -109,7 +110,8 @@ async function Converge(definition: SchemaDefinition): Promise<void> {
 
 /**
  * Leaves `rank` in the overflow document of two orders: one held a text and one a null when the
- * field was declared as a number, which its column can hold neither of. All four are then ranked.
+ * field was declared as a number, which its column can hold neither of. All four are then ranked
+ * in the column alone, as rows that version 0.4.15 updated are.
  */
 async function SeedTables(): Promise<void> {
   await Query(
@@ -119,11 +121,14 @@ async function SeedTables(): Promise<void> {
   await schema.createInstance(INSTANCE).run();
   await schema.createInstance(LARGE).run();
   await schema.createInstance(OVERFLOWING).run();
+  await schema.createInstance(PAGED).run();
   await Table("customers").insert(CUSTOMERS).run();
   await Table("orders").insert(ORDERS).run();
   await Converge(WITH_RANK);
-  await Table("orders").get("o2").update({ rank: 2 }).run();
-  await Table("orders").get("o3").update({ rank: 4 }).run();
+  await Query(
+    `UPDATE ${QualifiedName(SchemaName(SCHEMA_ID), "orders")}
+      SET rank = CASE _id WHEN 'o2' THEN 2 ELSE 4 END WHERE rank IS NULL`,
+  );
   await Table("customers", LARGE).insert(CUSTOMERS).run();
   await Table("orders", LARGE)
     .insert(
@@ -147,6 +152,7 @@ describe("a filter or a sort after a map that merges into its row", () => {
     await schema.destroyInstance(INSTANCE).run();
     await schema.destroyInstance(LARGE).run();
     await schema.destroyInstance(OVERFLOWING).run();
+    await schema.destroyInstance(PAGED).run();
   });
 
   it("costs a filter about what it costs without the map", async () => {
@@ -211,6 +217,29 @@ describe("a filter or a sort after a map that merges into its row", () => {
       .filter((row) => row.key("doubled").gt(1))
       .run();
     expect(rows.map((row) => row._id)).to.deep.equal(["o2"]);
+  });
+
+  it("computes a member only for the rows of a sorted page, in the page's order", async () => {
+    await Table("orders", PAGED)
+      .insert([
+        { _id: "p1", customer: "c1", note: "b", rank: 1 },
+        { _id: "p2", customer: "c1", note: "a", rank: LARGEST },
+        { _id: "p3", customer: "c1", note: "c", rank: 2 },
+        { _id: "p4", customer: "c1", note: "c", rank: 3 },
+        { _id: "p5", customer: "c1", note: "d", rank: LARGEST },
+      ])
+      .run();
+    const rows = await Table("orders", PAGED)
+      .orderBy("_id", "desc")
+      .orderBy("note")
+      .map((row) => ({ _id: row.key("_id"), doubled: row.key("rank").mul(2) }))
+      .slice(1, 3)
+      .run();
+    expect(rows).to.deep.equal([
+      { _id: "p1", doubled: 2 },
+      { _id: "p4", doubled: 6 },
+      { _id: "p3", doubled: 4 },
+    ]);
   });
 
   it("orders a nested stream by a member that a constant computes", async () => {

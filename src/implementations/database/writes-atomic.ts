@@ -16,7 +16,7 @@ import { Query } from "../../connection";
 import { UnifyOperands } from "./coerce";
 import type { DecodingContext } from "./context";
 import { JsonKey, Param, QualifiedColumn } from "./sql";
-import { ID_AS_ASSERTION, SplitPayload } from "./payload";
+import { ID_AS_ASSERTION, SplitPayload, UpdatedExtra } from "./payload";
 import {
   EXTRA_COLUMN,
   ID_COLUMN,
@@ -25,7 +25,6 @@ import {
 } from "./utils";
 import {
   Assignment,
-  MergeExtra,
   RequireInstance,
   WRITE_ALIAS,
   type WriteCompiler,
@@ -87,8 +86,9 @@ function AtomicAssignments(
   const assignments = split.members.map((member) =>
     Assignment(member.column, member.value.sql),
   );
-  if (split.extra) {
-    assignments.push(Assignment(EXTRA_COLUMN, MergeExtra(split.extra.sql)));
+  const extra = UpdatedExtra(split);
+  if (extra) {
+    assignments.push(Assignment(EXTRA_COLUMN, extra));
   }
   return assignments.join(", ");
 }

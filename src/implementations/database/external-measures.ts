@@ -21,7 +21,12 @@ export function SetMeasureTimeoutForTests(ms?: number): void {
   statementTimeoutMs = ms ?? DEFAULT_STATEMENT_TIMEOUT_MS;
 }
 
-/** One read-only transaction, rolled back to its start after a failed measure so the next one runs. */
+/**
+ * One read-only transaction, rolled back to its start after a failed measure so the next one runs.
+ * Measures asked for together are sent without waiting for each answer, each followed by its own
+ * return to the start, unless `query_timeout` is set or the client is `pg-native`; then they run
+ * one after another and only a failed one returns to the start.
+ */
 export interface MeasureSession {
   measure<T extends QueryResultRow>(
     sql: string,
@@ -35,18 +40,63 @@ function Failed<T>(code: string): Measure<T> {
     : { status: "error", code };
 }
 
-function SessionOver(client: PoolClient): MeasureSession {
+function SessionOver(client: PoolClient) {
+  let isOpen = true;
+  let sent: Promise<unknown> = Promise.resolve();
+  const Open = () => {
+    if (!isOpen) {
+      throw new Error("The measures of this call have ended");
+    }
+  };
+  async function OneByOne<T extends QueryResultRow>(
+    sql: string,
+    params?: unknown[],
+  ): Promise<Measure<T[]>> {
+    Open();
+    try {
+      const result = await client.query<T>(sql, params);
+      return { status: "ok", value: result.rows };
+    } catch (error) {
+      await client.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`);
+      return Failed<T[]>(
+        IsDocument(error) && IsString(error.code) ? error.code : "unknown",
+      );
+    }
+  }
+  async function InFlight<T extends QueryResultRow>(
+    sql: string,
+    params?: unknown[],
+  ): Promise<Measure<T[]>> {
+    Open();
+    const [measured, cleared] = await Promise.allSettled([
+      client.query<T>(sql, params),
+      client.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`),
+    ]);
+    if (cleared.status === "rejected") {
+      throw cleared.reason;
+    }
+    if (measured.status === "fulfilled") {
+      return { status: "ok", value: measured.value.rows };
+    }
+    const error: unknown = measured.reason;
+    return Failed<T[]>(
+      IsDocument(error) && IsString(error.code) ? error.code : "unknown",
+    );
+  }
+  const session: MeasureSession = {
+    measure<T extends QueryResultRow>(sql: string, params?: unknown[]) {
+      const run = client.pipeline
+        ? InFlight<T>(sql, params)
+        : sent.then(() => OneByOne<T>(sql, params));
+      sent = Promise.allSettled([sent, run]);
+      return run;
+    },
+  };
   return {
-    async measure<T extends QueryResultRow>(sql: string, params?: unknown[]) {
-      try {
-        const result = await client.query<T>(sql, params);
-        return { status: "ok", value: result.rows } satisfies Measure<T[]>;
-      } catch (error) {
-        await client.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`);
-        return Failed<T[]>(
-          IsDocument(error) && IsString(error.code) ? error.code : "unknown",
-        );
-      }
+    session,
+    async close() {
+      isOpen = false;
+      await sent;
     },
   };
 }
@@ -70,12 +120,18 @@ export function WithMeasures<T>(
 ): Promise<T> {
   return Serialized(async () => {
     const client = await AcquireClient();
+    const sending: { pipeline: boolean } = client;
+    const measures = SessionOver(client);
     try {
       await client.query(
         `BEGIN READ ONLY; SET LOCAL statement_timeout = ${statementTimeoutMs}; SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}; SAVEPOINT ${SAVEPOINT}`,
       );
-      return await work(SessionOver(client));
+      sending.pipeline =
+        !("native" in client) && !client.connectionParameters.query_timeout;
+      return await work(measures.session);
     } finally {
+      await measures.close();
+      sending.pipeline = false;
       await client.query("ROLLBACK").catch(() => undefined);
       client.release();
     }

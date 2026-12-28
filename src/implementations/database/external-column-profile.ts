@@ -410,15 +410,15 @@ export async function ProfileColumn(
   rows: number | undefined,
   roles: ColumnRoles,
 ): Promise<ColumnProfile> {
-  const base = await MeasureBase(session, column, source);
-  const distinct = await MeasureDistinct(session, column, source);
-  const categories = await MeasureCategories(
-    session,
-    column,
-    source,
-    ValueOf(distinct),
-  );
-  const months = await MeasureMonths(session, column, source);
+  const counted = MeasureDistinct(session, column, source);
+  const [base, distinct, categories, months] = await Promise.all([
+    MeasureBase(session, column, source),
+    counted,
+    counted.then((measured) =>
+      MeasureCategories(session, column, source, ValueOf(measured)),
+    ),
+    MeasureMonths(session, column, source),
+  ]);
   const profile: ColumnProfile = { name: column.name, ...base, traits: [] };
   if (distinct) {
     profile.distinct = distinct;

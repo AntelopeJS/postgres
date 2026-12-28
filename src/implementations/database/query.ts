@@ -52,8 +52,13 @@ import {
   type QueryStage,
 } from "./utils";
 import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
-import { OUTPUT_COLUMN, type Relation, RequireOrigin } from "./relation";
-import { Render } from "./render";
+import {
+  OUTPUT_COLUMN,
+  OutputValue,
+  type Relation,
+  RequireOrigin,
+} from "./relation";
+import { RenderRead } from "./render";
 import {
   BuildRoot,
   CollectSchemaIds,
@@ -156,7 +161,7 @@ function Lifecycle(stages: QueryStage[]): Promise<LifecycleAnswer> | undefined {
 /**
  * Decodes every row the driver returned, in order and one value per row.
  *
- * Dispatches on the same `projection` discriminator the select list was built from, so the two
+ * Dispatches on the same {@link OutputValue} discriminator the select list was built from, so the two
  * output modes cannot drift apart, and reads `_id` through `DecodeRow` rather than by enumerating
  * fields, which never carry it.
  *
@@ -167,9 +172,9 @@ function Lifecycle(stages: QueryStage[]): Promise<LifecycleAnswer> | undefined {
  * simply has at most one row to yield and needs no case of its own.
  */
 export function DecodeRows(relation: Relation, rows: ResultRow[]): RowValue[] {
-  const projection = relation.projection;
-  if (projection) {
-    return rows.map((row) => ReviveValue(row[OUTPUT_COLUMN], projection.type));
+  const value = OutputValue(relation);
+  if (value) {
+    return rows.map((row) => ReviveValue(row[OUTPUT_COLUMN], value.type));
   }
   const model = RequireOrigin(relation).model;
   return rows.map((row) => DecodeRow(row, model));
@@ -343,7 +348,7 @@ export async function RunQuery(stages: QueryStage[]): Promise<any> {
   const compiled = await ReadyQuery(stages, QueryContext());
   if (!compiled.split.write) {
     const result = await QueryRead<ResultRow>(
-      Render(compiled.relation),
+      RenderRead(compiled.relation),
       compiled.context.params.all(),
     );
     return DecodeResult(compiled.relation, result.rows);
@@ -399,7 +404,7 @@ export async function CompileCursor(
   }
   const relation = compiled.relation;
   return {
-    sql: Render(relation),
+    sql: RenderRead(relation),
     params: context.params.all(),
     decode: (rows) => DecodeRows(relation, rows),
   };

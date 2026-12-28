@@ -20,6 +20,15 @@ export const AGE = 40;
 
 export const RAISE = 1;
 
+/** The assignment that takes the fields a payload names out of the overflow document of a row that holds one. */
+export function Drops(...names: string[]): string {
+  const keys = `array[${names.map((name) => `'${name}'`).join(", ")}]::text[]`;
+  return (
+    `"_extra" = (CASE WHEN ${EXISTING_EXTRA} ?| ${keys}` +
+    ` THEN (${EXISTING_EXTRA} - ${keys}) ELSE ${EXISTING_EXTRA} END)`
+  );
+}
+
 export function Changes(assignments: string): string {
   return (
     `${UPDATE} ${assignments} WHERE ${EVERY_ROW_CONDITIONS}` +

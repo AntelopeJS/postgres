@@ -45,7 +45,7 @@ function Recording(answer: Answer, fail?: (sql: string) => boolean) {
 function Answering(present: boolean, took: boolean): Answer {
   return (sql) => {
     if (sql.includes("to_regclass")) {
-      return [{ present }];
+      return [{ present, watched: true }];
     }
     if (sql.includes("pg_try_advisory_lock")) {
       return [{ took }];

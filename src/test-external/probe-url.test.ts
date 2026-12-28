@@ -114,6 +114,76 @@ function HostileUrls(port: number): Map<string, string> {
   ]);
 }
 
+/** A socket directory that does not exist, so a probe that connects to it answers `unreachable`. */
+const SOCKET_DIRECTORY = "/nonexistent-probe-socket";
+
+const SOCKET_URLS = [
+  {
+    form: "the query",
+    url: `postgres://app:secret@/shop?host=${SOCKET_DIRECTORY}`,
+  },
+  {
+    form: "the query, over a TCP host",
+    url: `postgres://app:secret@127.0.0.1/shop?host=${SOCKET_DIRECTORY}`,
+  },
+  {
+    form: "the last of two query hosts",
+    url: `postgres://app:secret@h/shop?host=127.0.0.1&host=${SOCKET_DIRECTORY}`,
+  },
+  {
+    form: "an encoded query",
+    url: `postgres://app:secret@/shop?%68ost=${encodeURIComponent(SOCKET_DIRECTORY)}`,
+  },
+  {
+    form: "an encoded host part",
+    url: `postgres://app:secret@${encodeURIComponent(SOCKET_DIRECTORY)}/shop`,
+  },
+  {
+    form: "an encoded host part in lower case",
+    url: `postgres://app:secret@${encodeURIComponent(SOCKET_DIRECTORY).toLowerCase()}/shop`,
+  },
+  {
+    form: "the socket scheme",
+    url: `socket://app:secret@${SOCKET_DIRECTORY}?db=shop`,
+  },
+];
+
+const MALFORMED_URLS = [
+  { fault: "a port out of range", url: "postgres://app:secret@h:99999/shop" },
+  { fault: "an open bracket", url: "postgres://app:secret@[::1/shop" },
+  { fault: "a bad escape in the host", url: "postgres://app:secret@%ff/shop" },
+  { fault: "a bad escape in the user", url: "postgres://%ff:secret@h/shop" },
+];
+
+function HostCases() {
+  for (const { form, url } of SOCKET_URLS) {
+    it(`refuses a Unix socket named through ${form} before connecting`, async () => {
+      const answer = await Probe(url);
+      expect(answer).to.include({ outcome: "refused", refusal: "other" });
+      expect(answer).to.have.property("message").that.contains("Unix socket");
+    });
+  }
+
+  for (const { fault, url } of MALFORMED_URLS) {
+    it(`refuses a URL with ${fault}, which no server was asked about`, async () => {
+      const answer = await Probe(url);
+      expect(answer).to.include({ outcome: "refused", refusal: "other" });
+      expect(answer)
+        .to.have.property("message")
+        .that.does.not.contain("secret");
+    });
+  }
+
+  it("signs in to a TCP host the query names, loopback included", async () => {
+    const url = new URL(LoginUrl(LOGIN.reader));
+    const { hostname, port } = url;
+    url.hostname = "nonexistent.invalid";
+    url.searchParams.set("host", hostname);
+    url.searchParams.set("port", port);
+    expect(SignedIn(await Probe(url.href)).user).to.equal(LOGIN.reader);
+  });
+}
+
 function CredentialCases() {
   it("refuses a URL with no user before connecting, whatever PGUSER says", async () => {
     await WithServer(await StartRecordingServer(), async (server) => {
@@ -322,6 +392,10 @@ describe("the connection probe's URL", function () {
 
   describe("credentials", () => {
     CredentialCases();
+  });
+
+  describe("hosts and malformed URLs", () => {
+    HostCases();
   });
 
   describe("work before the probe can refuse", () => {

@@ -34,6 +34,8 @@ A feed delivers exactly the events committed after it opened. That includes the 
 
 Retention is a contract. The adapter deletes events older than `changeRetentionMs`, five minutes by default. A consumer that stalls longer than that is ended with an error that names the events it lost, so it never falls out of sync without a signal. A writing transaction that stays open longer than `changeRetentionMs` can end a feed with the same error, because the adapter then cannot prove that the events it deleted had all been read. A feed also ends if the server restarts, because the log does not survive a restart.
 
+When no table in the database has ever been watched and the log is empty, the adapter looks for old events once an hour instead of every half `changeRetentionMs`, so a database that pauses when idle can pause, and opening a feed ends this at once. Events that another process logged before it exited can then stay up to an hour longer than `changeRetentionMs`.
+
 ## Filtered feeds
 
 A filtered feed shows a row's whole lifetime. The adapter evaluates the predicate on both sides of an event and delivers the event if either side matched. You see rows enter and leave the filter, as well as change within it. `changeType` describes what happened to the row, not to its membership, so entering and leaving are both `modified`. Compare `oldValue` and `newValue` to tell them apart.

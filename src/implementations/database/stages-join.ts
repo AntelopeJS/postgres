@@ -110,7 +110,7 @@ function Condition(
 
 /**
  * The source the mapper reads the right row through, wrapped only where a missed row is possible.
- * A value-mode right needs no wrapper: its projected column is genuinely NULL on a miss.
+ * A right without an origin needs no wrapper: the value or the document it yields is NULL on a miss.
  */
 function MapperSource(right: Relation, flavour: JoinFlavour): RowSource {
   if (!flavour.nullable || !right.origin) {
@@ -160,6 +160,8 @@ const LATERAL_KIND: JoinKind = "LEFT JOIN LATERAL";
 const UNCONDITIONAL = "true";
 
 const CONTAINS = "@>";
+const EQUALITY = "=";
+const LISTED = "listed";
 const ARRAY_KIND: SqlType["kind"] = "array";
 
 interface LookupKeys {
@@ -256,21 +258,51 @@ const PUSHDOWN_BLOCKERS: readonly RelationFlag[] = WHERE_BLOCKERS.filter(
   (flag) => flag !== "projection",
 );
 
-function AnyListedText(list: Compiled): Compiled {
+function ListedText(list: Compiled): string {
   const elements =
     `CASE WHEN jsonb_typeof(${list.sql}) = '${ARRAY_TYPEOF}' THEN ${list.sql}` +
     ` ELSE jsonb_build_array(${list.sql}) END`;
-  return {
-    sql: `ANY (ARRAY(SELECT jsonb_array_elements_text(${elements})))`,
-    type: TEXT,
-  };
+  return `jsonb_array_elements_text(${elements})`;
 }
 
-function IndexPrefilter(other: Compiled, list: Compiled): string[] {
-  const listed = AnyListedText(list);
-  const { left, right } = UnifyOperands(other, listed);
-  const comparesAsText = left.sql === other.sql && right.sql === listed.sql;
-  return comparesAsText ? [`(${other.sql} = ${listed.sql})`] : [];
+/**
+ * A condition beside the containment of a list, which an index of the other key serves and which
+ * every row that the containment keeps meets. A column of an external relation is compared in its
+ * own type, with each member converted to it. A composite key has no such column.
+ */
+function ListPrefilter(other: Compiled, list: Compiled): string[] {
+  const native = other.native;
+  if (other.type.kind !== TEXT.kind || (native && native.order.length > 1)) {
+    return [];
+  }
+  if (!native) {
+    return [`(${other.sql} = ANY (ARRAY(SELECT ${ListedText(list)})))`];
+  }
+  const member = native.bind(LISTED, EQUALITY);
+  return [
+    `(${native.sql} = ANY (ARRAY(SELECT ${member} FROM ${ListedText(list)} AS ${LISTED})))`,
+  ];
+}
+
+/**
+ * {@link ListPrefilter} for one key, where two external columns share no operator and are compared
+ * as text. The text a column reads as converts back to that column's value, so no match is lost,
+ * and the comparison beside this one still refuses a second spelling of that value. A local key
+ * whose collation folds text can equal a spelling that does not convert, so it takes none.
+ */
+function KeyPrefilter(
+  other: Compiled,
+  local: Compiled,
+  compared: Compiled,
+): string[] {
+  const native = other.native;
+  const asText =
+    other.type.kind === TEXT.kind &&
+    local.type.kind === TEXT.kind &&
+    !local.native?.foldsText;
+  return native && asText && compared.sql !== native.sql
+    ? [`(${native.sql} = ${native.bind(local.sql, EQUALITY)})`]
+    : [];
 }
 
 /**
@@ -290,10 +322,12 @@ function Correlate(
     right.where.push(`(${other.sql} ${CONTAINS} ${AsJson(local).sql})`);
     return;
   }
-  if (IsArray(local.type)) {
-    right.where.push(...IndexPrefilter(other, local));
-  }
   const unified = UnifyOperands(other, local);
+  right.where.push(
+    ...(IsArray(local.type)
+      ? ListPrefilter(other, local)
+      : KeyPrefilter(other, local, unified.left)),
+  );
   right.where.push(form.correlate(unified.left, unified.right));
 }
 

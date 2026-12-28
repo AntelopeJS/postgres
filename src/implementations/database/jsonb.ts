@@ -9,10 +9,14 @@ import {
   QuoteLiteral,
 } from "./sql";
 
+/** A `text[]` of compiled elements. */
+export function TextArrayOf(elements: readonly string[]): string {
+  return `array[${elements.join(", ")}]::${PhysicalType(TEXT)}[]`;
+}
+
 /** A `text[]` of literal keys, which is the operand every key-set operator takes. */
 export function TextArray(names: readonly string[]): string {
-  const literals = names.map(QuoteLiteral);
-  return `array[${literals.join(", ")}]::${PhysicalType(TEXT)}[]`;
+  return TextArrayOf(names.map(QuoteLiteral));
 }
 
 const POSTGRES_MAX_FUNCTION_ARGUMENTS = 100;

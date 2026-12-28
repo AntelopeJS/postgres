@@ -15,6 +15,12 @@ import {
   IsNumeric,
 } from "./external-types";
 import {
+  CarriedColumns,
+  CompositeOperand,
+  OperandOf,
+} from "./external-operands";
+import {
+  type ColumnOperand,
   type Compiled,
   type NativeOperand,
   JSON_NULL,
@@ -47,11 +53,23 @@ export interface RowSource {
    * `_id` being non-null is the test, which holds for every row of a table the adapter owns.
    */
   presence?(): string;
+  /** What {@link toJson} assembles, for a source that reads its members out of columns. */
+  stored?(): StoredDocument;
+  /** What a subselect over this row selects beside its values, for a source that reads `carried`. */
+  carries?(): string[];
 }
 
 export interface DocumentMember extends Compiled {
   name: string;
 }
+
+/** A row's document before it is assembled: each member where it is stored, and the jsonb merged last. */
+export interface StoredDocument {
+  members: DocumentMember[];
+  overflow: string;
+}
+
+const EMPTY_DOCUMENT = "'{}'::jsonb";
 
 const DEFAULT_INSTANCE_SQL = QuoteLiteral(DEFAULT_INSTANCE_ID);
 
@@ -178,6 +196,19 @@ export function LoggedColumns(row: string): ColumnAddress {
   };
 }
 
+/** A column's value, except in a row whose overflow document also holds the key: that one's value. */
+export function UnlessKept(
+  column: Compiled,
+  overflow: string,
+  name: string,
+): Compiled {
+  const kept: Compiled = { sql: JsonKey(overflow, name), type: OPAQUE };
+  return {
+    sql: `(CASE WHEN ${kept.sql} IS NULL THEN ${column.sql} ELSE ${Cast(kept, column.type).sql} END)`,
+    type: column.type,
+  };
+}
+
 export class ColumnRowSource implements RowSource {
   public constructor(
     private readonly address: ColumnAddress,
@@ -237,14 +268,7 @@ export class ColumnRowSource implements RowSource {
     if (!DocumentKeys(this.table).includes(name)) {
       return column;
     }
-    const kept: Compiled = {
-      sql: JsonKey(this.overflow(), name),
-      type: OPAQUE,
-    };
-    return {
-      sql: `(CASE WHEN ${kept.sql} IS NULL THEN ${column.sql} ELSE ${Cast(kept, column.type).sql} END)`,
-      type: column.type,
-    };
+    return UnlessKept(column, this.overflow(), name);
   }
 
   public dynamicField(key: Compiled, def?: Compiled): Compiled {
@@ -262,9 +286,16 @@ export class ColumnRowSource implements RowSource {
     }));
   }
 
+  public stored(): StoredDocument {
+    return {
+      members: this.members(),
+      overflow: `COALESCE(${this.overflow()}, ${EMPTY_DOCUMENT})`,
+    };
+  }
+
   public toJson(): Compiled {
-    const overflow = `COALESCE(${this.overflow()}, '{}'::jsonb)`;
-    return BuildDocument(this.members(), overflow);
+    const { members, overflow } = this.stored();
+    return BuildDocument(members, overflow);
   }
 
   public keyTypes(): KeyTypes {
@@ -324,7 +355,7 @@ export class JsonRowSource implements RowSource {
     );
   }
 
-  private fieldType(name: string): SqlType {
+  protected fieldType(name: string): SqlType {
     const keyTypes = this.keyTypes();
     if (!keyTypes || !Object.hasOwn(keyTypes, name)) {
       return OPAQUE;
@@ -367,54 +398,6 @@ export function ExternalNames(model: TableModel): string[] {
   return model.external?.key ? [ID_COLUMN, ...declared] : declared;
 }
 
-/** A composite `_id`, which a well-formed key spells as one JSON array of the parts' text. */
-function JsonKeyOf(other: string): string {
-  return `((CASE WHEN pg_input_is_valid(${other}, 'jsonb') THEN ${other} END)::jsonb)`;
-}
-
-/**
- * One part of a composite `_id`, as text, and only from an array of exactly the key's width.
- * The `CASE`s are nested rather than joined by `AND`, which SQL does not promise to evaluate in
- * order: `jsonb_array_length` raises on anything but an array.
- */
-function KeyPart(document: string, position: number, width: number): string {
-  const part = `(${document} ->> ${position})`;
-  const sized = `(CASE WHEN jsonb_array_length(${document}) = ${width} THEN ${part} END)`;
-  return `(CASE WHEN jsonb_typeof(${document}) = 'array' THEN ${sized} END)`;
-}
-
-type ColumnOf = (column: string) => string;
-
-const Unconverted = (other: string): string => other;
-
-/**
- * A composite key compared as the row of its columns, which its primary key index serves, against
- * a `_id` decoded part by part, each part converted to its column's type under its own guard. A
- * malformed `_id` — not json, not an array, the wrong width, a part its column cannot hold — has a
- * NULL part, and a row with a NULL part matches nothing.
- */
-function CompositeOperand(
-  key: ColumnDescriptor[],
-  column: ColumnOf,
-): NativeOperand {
-  const columns = key.map((part) => column(part.column));
-  const conversions = key.map((part) => ConversionFor(part) ?? Unconverted);
-  return {
-    sql: `ROW(${columns.join(", ")})`,
-    order: columns,
-    bind: (other, operator, once) => {
-      const document = JsonKeyOf(other);
-      const parts = conversions.map((convert, position) => {
-        const part = convert(KeyPart(document, position, key.length), operator);
-        return once ? `(SELECT ${part})` : part;
-      });
-      return `ROW(${parts.join(", ")})`;
-    },
-    numeric: false,
-    type: `record(${key.map((part) => part.castType).join(", ")})`,
-  };
-}
-
 const ABSENT_TEXT: Compiled = { sql: "NULL::text", type: TEXT };
 
 export const ABSENT_VALUE: Compiled = { sql: "NULL::jsonb", type: OPAQUE };
@@ -424,8 +407,9 @@ export const ABSENT_VALUE: Compiled = { sql: "NULL::jsonb", type: OPAQUE };
  *
  * - `table`: the relation itself, each declared field through its descriptor's value expression.
  * - `output`: a subselect over it, whose select list already holds every value under its field name.
+ * - `carried`: the same, with {@link CarriedColumns} selected beside the values.
  */
-export type ExternalReads = "table" | "output";
+export type ExternalReads = "table" | "output" | "carried";
 
 /**
  * Field access over a relation the adapter did not create, from the descriptors registration built.
@@ -436,11 +420,36 @@ export type ExternalReads = "table" | "output";
  * the document is the declared fields and `_id`, and nothing else.
  */
 export class ExternalRowSource implements RowSource {
+  private readonly passed: Map<string, string>;
+
   public constructor(
     private readonly alias: string,
     private readonly table: TableModel,
     private readonly reads: ExternalReads,
-  ) {}
+  ) {
+    this.passed =
+      reads === "output" ? new Map<string, string>() : CarriedColumns(table);
+  }
+
+  /** The bare column under the name this source reads it by. */
+  private bare(column: string): string {
+    const passed = this.passed.get(column);
+    return this.column(
+      this.reads === "carried" && passed !== undefined ? passed : column,
+    );
+  }
+
+  public carries(): string[] {
+    return [...this.passed].map(
+      ([column, name]) => `${this.bare(column)} AS ${QuoteIdentifier(name)}`,
+    );
+  }
+
+  private carried(columns: ColumnDescriptor[]): ColumnOperand | undefined {
+    return columns.every((part) => this.passed.has(part.column))
+      ? OperandOf(columns, (column) => this.bare(column))
+      : undefined;
+  }
 
   private column(name: string): string {
     return QualifiedColumn(this.alias, name);
@@ -451,8 +460,12 @@ export class ExternalRowSource implements RowSource {
     if (!key) {
       return ABSENT_TEXT;
     }
-    if (this.reads === "output") {
-      return { sql: this.column(ID_COLUMN), type: TEXT };
+    if (this.reads !== "table") {
+      return {
+        sql: this.column(ID_COLUMN),
+        type: TEXT,
+        carried: this.carried(key),
+      };
     }
     if (key.length === 1) {
       return this.native(key[0]);
@@ -477,12 +490,13 @@ export class ExternalRowSource implements RowSource {
       return value;
     }
     const native: NativeOperand = {
-      sql: column,
+      ...OperandOf([descriptor], (name) => this.column(name)),
       order: [column],
       bind: conversion,
       numeric: IsNumeric(descriptor),
       ordered:
         descriptor.kind.kind === "timestamp" ? descriptor.value : undefined,
+      foldsText: descriptor.foldsText,
       type: descriptor.castType,
     };
     return { ...value, native };
@@ -491,8 +505,15 @@ export class ExternalRowSource implements RowSource {
   private declared(name: string): Compiled {
     assert(Object.hasOwn(this.table.fields, name), `Unknown field ${name}`);
     const spec = this.table.fields[name];
-    if (this.reads === "output" || !spec.native) {
+    if (!spec.native) {
       return { sql: this.column(name), type: spec.type };
+    }
+    if (this.reads !== "table") {
+      return {
+        sql: this.column(name),
+        type: spec.type,
+        carried: this.carried([spec.native]),
+      };
     }
     return { ...this.native(spec.native), type: spec.type };
   }
@@ -523,6 +544,10 @@ export class ExternalRowSource implements RowSource {
       name,
       ...this.field(name),
     }));
+  }
+
+  public stored(): StoredDocument {
+    return { members: this.members(), overflow: EMPTY_DOCUMENT };
   }
 
   public toJson(): Compiled {

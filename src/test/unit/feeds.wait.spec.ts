@@ -1,10 +1,8 @@
 import { expect } from "chai";
 
 import { WithOptions } from "./spec-fixture";
-import {
-  CloseOneFeed,
-  type LoggedEvent,
-} from "../../implementations/database/feeds";
+import { CloseOneFeed } from "../../implementations/database/feeds";
+import type { LoggedEvent } from "../../implementations/database/feed-poll";
 import { Feed, Reader, Step } from "./feeds-fixture";
 
 const SETTLE_MS = 60;
@@ -12,11 +10,7 @@ const SLOW_CONSUMER_MS = 5 * SETTLE_MS;
 const LONG_POLL_MS = 60_000;
 
 function Added(_id: string): LoggedEvent {
-  return {
-    op: "added",
-    old: { doc: null, matched: false },
-    new: { doc: { _id }, matched: true },
-  };
+  return { op: "added", old: null, new: { _id, _extra: {} } };
 }
 
 describe("a change feed after a batch that was not full", () => {

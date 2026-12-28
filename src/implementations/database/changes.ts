@@ -68,8 +68,10 @@ const ADDED_FUNCTION = "changes_added";
 const MODIFIED_FUNCTION = "changes_modified";
 const REMOVED_FUNCTION = "changes_removed";
 
-const OLD_TABLE_ALIAS = QuoteIdentifier("old_table");
-const NEW_TABLE_ALIAS = QuoteIdentifier("new_table");
+const OLD_TABLE = "old_table";
+const NEW_TABLE = "new_table";
+const OLD_TABLE_ALIAS = QuoteIdentifier(OLD_TABLE);
+const NEW_TABLE_ALIAS = QuoteIdentifier(NEW_TABLE);
 
 const TRIGGER_PREFIX = "antelopejs_changes_";
 
@@ -99,9 +101,13 @@ function Qualified(functionName: string): string {
 /**
  * One trigger function: log what the transition tables hold, announce it, stop. It runs in the
  * session of whoever writes the table, so it sets the `search_path` its body is read under.
+ *
+ * That session keeps the plan of its first write, so an update of one row would have every later one
+ * pair its rows by a nested loop, whose cost grows with the square of their number. The other joins
+ * are as fast for one row, so the function plans no nested loop.
  */
 function TriggerFunction(functionName: string, insert: string): string {
-  return `CREATE OR REPLACE FUNCTION ${Qualified(functionName)}() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+  return `CREATE OR REPLACE FUNCTION ${Qualified(functionName)}() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET enable_nestloop = off AS $fn$
 BEGIN
 ${insert}
 ${NOTIFY}
@@ -135,6 +141,13 @@ const REMOVED_BODY = LogInsert(
   [OLD_ROW_COLUMN],
   `${OLD_ROW}.${INSTANCE}, ${QuoteLiteral(REMOVED)}, ${WholeRow(OLD_ROW)} FROM ${OLD_TABLE_ALIAS} ${OLD_ROW}`,
 );
+
+/** The names of the trigger functions in the registry schema that every change trigger executes. */
+export const TRIGGER_FUNCTIONS: readonly string[] = [
+  ADDED_FUNCTION,
+  MODIFIED_FUNCTION,
+  REMOVED_FUNCTION,
+];
 
 /**
  * The log, the reaper's high-water row, and the three trigger functions that fill the first.
@@ -181,15 +194,60 @@ export const CHANGE_LOG_STATEMENTS: readonly string[] = [
   TriggerFunction(REMOVED_FUNCTION, REMOVED_BODY),
 ];
 
-function TriggerSql(
-  target: string,
-  operation: string,
-  referencing: string,
-  functionName: string,
-): string {
-  return `CREATE OR REPLACE TRIGGER ${QuoteIdentifier(`${TRIGGER_PREFIX}${operation.toLowerCase()}`)} AFTER ${operation} ON ${target}
-REFERENCING ${referencing}
-FOR EACH STATEMENT EXECUTE FUNCTION ${Qualified(functionName)}()`;
+interface ChangeTrigger {
+  operation: string;
+  type: number;
+  oldTable: string | null;
+  newTable: string | null;
+  functionName: string;
+}
+
+/** `pg_trigger.tgtype` of an `AFTER ... FOR EACH STATEMENT` trigger, as PostgreSQL's `trigger.h` encodes it. */
+const AFTER_STATEMENT_INSERT = 4;
+const AFTER_STATEMENT_DELETE = 8;
+const AFTER_STATEMENT_UPDATE = 16;
+
+/** The one description both `TriggerStatements` and `TriggersInstalledQuery` are built from. */
+const CHANGE_TRIGGERS: readonly ChangeTrigger[] = [
+  {
+    operation: "INSERT",
+    type: AFTER_STATEMENT_INSERT,
+    oldTable: null,
+    newTable: NEW_TABLE,
+    functionName: ADDED_FUNCTION,
+  },
+  {
+    operation: "UPDATE",
+    type: AFTER_STATEMENT_UPDATE,
+    oldTable: OLD_TABLE,
+    newTable: NEW_TABLE,
+    functionName: MODIFIED_FUNCTION,
+  },
+  {
+    operation: "DELETE",
+    type: AFTER_STATEMENT_DELETE,
+    oldTable: OLD_TABLE,
+    newTable: null,
+    functionName: REMOVED_FUNCTION,
+  },
+];
+
+function TriggerName(trigger: ChangeTrigger): string {
+  return `${TRIGGER_PREFIX}${trigger.operation.toLowerCase()}`;
+}
+
+function TriggerSql(target: string, trigger: ChangeTrigger): string {
+  const referencing = [
+    trigger.oldTable && `OLD TABLE AS ${QuoteIdentifier(trigger.oldTable)}`,
+    trigger.newTable && `NEW TABLE AS ${QuoteIdentifier(trigger.newTable)}`,
+  ].filter(Boolean);
+  return `CREATE OR REPLACE TRIGGER ${QuoteIdentifier(TriggerName(trigger))} AFTER ${trigger.operation} ON ${target}
+REFERENCING ${referencing.join(" ")}
+FOR EACH STATEMENT EXECUTE FUNCTION ${Qualified(trigger.functionName)}()`;
+}
+
+function TriggerTarget(schemaId: string, tableId: string): string {
+  return QualifiedName(SchemaName(schemaId), TableName(tableId));
 }
 
 /**
@@ -199,10 +257,10 @@ FOR EACH STATEMENT EXECUTE FUNCTION ${Qualified(functionName)}()`;
  * trigger invocation and one insert rather than 10,000 of each, and the transition table was
  * measured to carry every row of a multi-row statement.
  *
- * `CREATE OR REPLACE TRIGGER` rather than a `pg_trigger` lookup followed by a create, which races
- * two installers against each other. It takes `ShareRowExclusiveLock` — measured — so concurrent
- * installers serialize briefly against *writers* to that table and not against readers, and every
- * install after the first is a no-op.
+ * `CREATE OR REPLACE TRIGGER`, so two installers serialize rather than fail with `42710`. It takes
+ * `ShareRowExclusiveLock` — measured — which waits for every open write to the table and holds back
+ * every write behind it, even when the trigger already exists. That is why the installer first runs
+ * `TriggersInstalledQuery` and sends these only when it finds a trigger missing or changed.
  *
  * Pure text: whether these have been applied is the caller's question, not this module's.
  */
@@ -210,25 +268,40 @@ export function TriggerStatements(
   schemaId: string,
   tableId: string,
 ): readonly string[] {
-  const target = QualifiedName(SchemaName(schemaId), TableName(tableId));
+  const target = TriggerTarget(schemaId, tableId);
+  return CHANGE_TRIGGERS.map((trigger) => TriggerSql(target, trigger));
+}
+
+/**
+ * A query answering one row whose `installed` is true when the table holds every trigger
+ * `TriggerStatements` creates, exactly as it creates it: same function, events, timing, transition
+ * table names, no `WHEN`, no arguments, no column list, enabled in origin mode. A trigger that
+ * differs in any of these could log nothing, so any difference answers false and the caller
+ * installs again.
+ *
+ * It reads only the catalogs. It locks neither the table nor anything a write to it needs.
+ */
+export function TriggersInstalledQuery(
+  schemaId: string,
+  tableId: string,
+): [string, unknown[]] {
+  const expected = CHANGE_TRIGGERS.map((trigger) => ({
+    name: TriggerName(trigger),
+    schema: REGISTRY_SCHEMA,
+    function: trigger.functionName,
+    type: trigger.type,
+    old: trigger.oldTable,
+    new: trigger.newTable,
+  }));
   return [
-    TriggerSql(
-      target,
-      "INSERT",
-      `NEW TABLE AS ${NEW_TABLE_ALIAS}`,
-      ADDED_FUNCTION,
-    ),
-    TriggerSql(
-      target,
-      "UPDATE",
-      `OLD TABLE AS ${OLD_TABLE_ALIAS} NEW TABLE AS ${NEW_TABLE_ALIAS}`,
-      MODIFIED_FUNCTION,
-    ),
-    TriggerSql(
-      target,
-      "DELETE",
-      `OLD TABLE AS ${OLD_TABLE_ALIAS}`,
-      REMOVED_FUNCTION,
-    ),
+    `SELECT count(*) = jsonb_array_length($2::jsonb) AS "installed"
+FROM jsonb_to_recordset($2::jsonb) AS e("name" name, "schema" name, "function" name, "type" int2, "old" name, "new" name)
+JOIN pg_trigger t ON t.tgrelid = to_regclass($1) AND t.tgname = e."name" AND t.tgtype = e."type"
+  AND t.tgoldtable IS NOT DISTINCT FROM e."old" AND t.tgnewtable IS NOT DISTINCT FROM e."new"
+  AND t.tgenabled = 'O' AND NOT t.tgisinternal AND t.tgqual IS NULL AND t.tgnargs = 0
+  AND cardinality(t.tgattr::int2[]) = 0
+JOIN pg_proc p ON p.oid = t.tgfoid AND p.proname = e."function"
+JOIN pg_namespace n ON n.oid = p.pronamespace AND n.nspname = e."schema"`,
+    [TriggerTarget(schemaId, tableId), JSON.stringify(expected)],
   ];
 }

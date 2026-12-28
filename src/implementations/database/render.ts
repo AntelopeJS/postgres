@@ -12,13 +12,16 @@ import type { SqlType } from "./types";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
 import { ColumnRowSource, ExternalNames, type RowSource } from "./row-source";
 import { DocumentRowSource } from "./document-source";
+import { UnionRowSource } from "./union-source";
 import {
   type JoinClause,
   OUTPUT_COLUMN,
+  OutputValue,
   RecordRelation,
   type Relation,
   RequireOrigin,
   TableRelation,
+  UnionRelation,
   ValueRelation,
 } from "./relation";
 
@@ -45,11 +48,11 @@ function RowColumns(relation: Relation): string[] {
 }
 
 function SelectList(relation: Relation): string {
-  const projection = relation.projection;
-  if (!projection) {
+  const value = OutputValue(relation);
+  if (!value) {
     return RowColumns(relation).join(", ");
   }
-  return `${projection.sql} AS ${QuoteIdentifier(OUTPUT_COLUMN)}`;
+  return `${value.sql} AS ${QuoteIdentifier(OUTPUT_COLUMN)}`;
 }
 
 type ClauseBuilder = (relation: Relation) => string | undefined;
@@ -192,6 +195,30 @@ export function Render(
   return clauses.filter((clause) => clause !== undefined).join(" ");
 }
 
+/**
+ * Renders the statement a read sends, which chooses a bounded page before it projects it, so only
+ * the rows of the page compute their value.
+ *
+ * The page keeps every fragment of {@link Render} under the same alias and selects its whole row,
+ * so the projection reads the columns it read before. A join, a group, a `DISTINCT` or an
+ * aggregate renders as it is, and so does an external table, where a read names only declared
+ * columns.
+ */
+export function RenderRead(relation: Relation): string {
+  const paged =
+    relation.projection !== undefined &&
+    HasFlag(relation, ["limit", "offset"]) &&
+    !HasFlag(relation, ["distinct", "aggregated"]) &&
+    relation.joins.length === 0 &&
+    relation.groupBy.length === 0 &&
+    !relation.origin?.model.external;
+  if (!paged) {
+    return Render(relation);
+  }
+  const page = Render(relation, `${QuoteIdentifier(relation.alias)}.*`);
+  return `SELECT ${SelectList(relation)} FROM ${FromItem(`(${page})`, relation.alias)}`;
+}
+
 /** The bound that skips no row and keeps the planner from pulling a subselect up into its parent. */
 export const FENCE_OFFSET = RowBound("0");
 
@@ -206,6 +233,23 @@ function Fenced(relation: Relation, selected: Compiled[]): Relation {
   return bounded || selected.every(IsBareColumn)
     ? relation
     : { ...relation, offset: FENCE_OFFSET };
+}
+
+/** A fresh relation over the subselect that renders this one, reading what this one yields. */
+function OverSubselect(relation: Relation, alias: string): Relation {
+  const { projection, source } = relation;
+  if (projection) {
+    return ValueRelation(`(${Render(relation)})`, alias, projection.type);
+  }
+  if (source instanceof UnionRowSource) {
+    const from = `(${Render(relation, source.columns())})`;
+    return UnionRelation(from, alias, source.over(alias));
+  }
+  const origin = RequireOrigin(relation);
+  const carried = relation.distinct ? [] : (source.carries?.() ?? []);
+  const selected = [SelectList(relation), ...carried].join(", ");
+  const reads = carried.length > 0 ? "carried" : "output";
+  return TableRelation(`(${Render(relation, selected)})`, alias, origin, reads);
 }
 
 /**
@@ -223,19 +267,17 @@ function Fenced(relation: Relation, selected: Compiled[]): Relation {
  * argument that makes a projection block another projection.
  *
  * Row mode survives, because the rendered select list preserves the physical column names, which
- * is what keeps a filter after a slice reading a btree-indexed column. `single` and the
+ * is what keeps a filter after a slice reading a btree-indexed column, and the rows of a union keep
+ * their columns for the same reason. An external relation's bare columns are carried beside its
+ * values, except through a `DISTINCT`, which they would count in. `single` and the
  * {@link AbsentValue} beside it carry through; `aggregated` does not, since the wrapping relation
  * is not itself an aggregate, and the remaining clauses — {@link Relation.joins} among them — are
  * already expressed in the rendered text.
  */
 export function Nested(relation: Relation, context: DecodingContext): Relation {
-  const from = `(${Render(relation)})`;
-  const projection = relation.projection;
-  const namesWrittenRow = relation.namesWrittenRow && !projection;
+  const namesWrittenRow = relation.namesWrittenRow && !relation.projection;
   const alias = namesWrittenRow ? relation.alias : context.nextAlias();
-  const wrapped = projection
-    ? ValueRelation(from, alias, projection.type)
-    : TableRelation(from, alias, RequireOrigin(relation), "output");
+  const wrapped = OverSubselect(relation, alias);
   wrapped.single = relation.single;
   wrapped.atMost = relation.atMost;
   wrapped.absent = relation.absent;
@@ -408,6 +450,9 @@ export function OpenMembers(relation: Relation): RowSource | undefined {
   }
   if (relation.projection) {
     return relation.members;
+  }
+  if (relation.source instanceof UnionRowSource) {
+    return relation.source;
   }
   return relation.source instanceof ColumnRowSource
     ? new DocumentRowSource(relation.source)

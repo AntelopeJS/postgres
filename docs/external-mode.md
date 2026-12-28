@@ -48,6 +48,7 @@ The module reads each column as the type that its field declares, the same way w
 - `timestamp without time zone` reads as UTC, and `date` as midnight UTC.
 - `bigint`, `numeric`, `uuid` and enums declared `string` read as their exact text.
 - Comparisons, `get`, `getAll`, `lookup` and `orderBy` compare the column in its own type, so the database's indexes serve them. A value that is not valid for the column, such as a malformed uuid or an unknown enum label, matches nothing. It does not fail the query.
+- A `join` or a `lookup` that compares two columns of one type, or two integer types, compares the stored values. Two `bigint` or `numeric` keys that read as the same number beyond 2^53 are therefore different keys. A `lookup` also reaches the index between two types that both read as a string, such as `text` and `uuid`. A `join` between two such types reads the whole other table.
 - Sorting follows the column's own order. An enum sorts in its declared order, and a `bigint` declared `string` sorts numerically.
 - Equality on a `citext` column ignores case, as the column does.
 
@@ -118,6 +119,8 @@ const answer = await probe({ url, timeoutMs: 5000, signal });
 The probe signs in to the host the URL names with the user name and password the URL carries, and nothing else:
 
 - A URL with a control character, no user or no host is refused as `other` before connecting: `pg` would take them from `PGUSER`, the OS user name or `PGHOST`. A password the URL lacks is never taken from `PGPASSWORD`, `PGPASSFILE` or `~/.pgpass`.
+- A URL whose host is a Unix socket, which is a path that starts with `/`, is refused as `other` before connecting, whether the host part or the `host` parameter names it. A server can sign a local socket in as the OS user of the probing process, whatever password the URL gives. The `url` of an instance can still name a socket.
+- A URL that `pg` cannot parse, such as one with a port out of range, is refused as `other`, not answered as `unreachable`: no server was asked.
 - `sslcert`, `sslkey` and `sslrootcert` are refused as `other` before connecting: the probe reads no file of the probing host. A client certificate of that host is a credential, and a read of a CA file cannot be bounded in time. Every other TLS option of the URL is kept, as the driver's pool reads it, except an `ssl` value other than `true`, `1`, `0` or `no-verify`, which `pg` fails on once the server accepts TLS: that URL is refused as `other`.
 - `timeoutMs` bounds each answer whatever the URL says: the probe sets `query_timeout`, `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` itself, and opens no replication session. The relation listing runs in a read-only transaction, so a `search_path` from the URL's `options` cannot make it write.
 
@@ -175,6 +178,7 @@ Each consumer reaches the catalog through a connection on its own module entry. 
 
 - Every profile runs in one `READ ONLY` transaction, whatever the connected role may write. Each measure has a 5 s statement timeout and a 1 s lock timeout.
 - A measure that times out answers `{ status: "timeout" }`, and the rest of the profile stands.
+- Unless `query_timeout` is set, a profile sends its measures without waiting for each answer, and each measure gives back its locks when it ends. A migration need not wait for the whole profile, and the relation can change between two of its measures.
 - A table, partitioned table or materialized view estimated above one million rows is sampled with `TABLESAMPLE SYSTEM`. Any other relation above that size, such as a view, is read up to its first 100,000 rows.
 - Calls run one at a time.
 

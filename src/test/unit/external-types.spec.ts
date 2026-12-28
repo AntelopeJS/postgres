@@ -45,6 +45,7 @@ function Column(type: NativeType): CatalogColumn {
     notNull: false,
     hasDefault: false,
     generated: false,
+    foldsText: false,
     identity: "",
     comment: null,
     enumLabels: null,

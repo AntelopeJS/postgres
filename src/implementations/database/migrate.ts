@@ -2,16 +2,22 @@ import { DatabaseError, type Pool, type PoolClient } from "pg";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../logger";
-import { ReadTable } from "./introspect";
+import { ReadTables } from "./introspect";
+import { ShareReads } from "./shared-read";
 import { SchemaName, TableName } from "./identifier";
 import { REGISTRY_SCHEMA } from "./utils";
 import type { SchemaModel } from "./fields";
 import { REGISTRY_STATEMENTS } from "./instances";
 import { GetOptions, type MigrationMode } from "../../config";
-import { CHANGE_LOG_STATEMENTS, TriggerStatements } from "./changes";
-import { GetPool } from "../../connection";
+import {
+  CHANGE_LOG_STATEMENTS,
+  TriggerStatements,
+  TriggersInstalledQuery,
+} from "./changes";
+import { GetPool, Query } from "../../connection";
 import { BuildSchemaPlan, CreateSchemaSql, type TablePlan } from "./ddl";
-import { PlanTable } from "./convergence";
+import { type ActualTable, PlanTable } from "./convergence";
+import { WakeReaper } from "./reaper";
 import {
   InTransaction,
   LockKey,
@@ -33,6 +39,10 @@ interface SchemaChanges {
   warnings: string[];
 }
 
+interface InstalledRow {
+  installed: boolean;
+}
+
 /**
  * Everything `__antelope` holds, applied as one transaction the first time a pool needs any of it.
  * The registry and the change log share one memoized bootstrap rather than each carrying its own.
@@ -46,6 +56,10 @@ const BOOTSTRAP_STATEMENTS: readonly string[] = [
 const MEMO_SEPARATOR = "\u0000";
 
 const NOTHING_TO_CONVERGE = 0;
+
+const ABSENT_TABLE: ActualTable = { columns: [], indexes: [] };
+
+const ReadShared = ShareReads(TABLES_LOCK_NAMESPACE);
 
 const warned = new Set<string>();
 let registryReady: Promise<void> | undefined;
@@ -92,11 +106,21 @@ async function LockTables(
  * row even when nothing changed, and PostgreSQL fails a second process that rewrites it meanwhile
  * with `tuple concurrently updated`.
  */
-function Bootstrap(): Promise<void> {
+function ApplyBootstrap(messages: readonly string[]): Promise<void> {
   return InTransaction(REGISTRY_SCHEMA, async (client) => {
     await LockTables(client, REGISTRY_SCHEMA);
-    await RunEach(client, REGISTRY_SCHEMA, BOOTSTRAP_STATEMENTS);
+    await RunEach(client, REGISTRY_SCHEMA, messages);
   });
+}
+
+/**
+ * Sends the bootstrap as one message. PostgreSQL does not say which statement of a message failed,
+ * so after a failure the statements run again one at a time, and only that attempt can fail.
+ */
+function Bootstrap(): Promise<void> {
+  return ApplyBootstrap([BOOTSTRAP_STATEMENTS.join(";\n")]).catch(() =>
+    ApplyBootstrap(BOOTSTRAP_STATEMENTS),
+  );
 }
 
 function EnsureRegistry(): Promise<void> {
@@ -124,6 +148,11 @@ async function InstallTriggers(
   tableId: string,
 ): Promise<void> {
   await EnsureRegistry();
+  const [installedSql, params] = TriggersInstalledQuery(schemaId, tableId);
+  const found = await Query<InstalledRow>(installedSql, params);
+  if (found.rows[0].installed) {
+    return;
+  }
   const schemaName = SchemaName(schemaId);
   const statements = TriggerStatements(schemaId, tableId);
   await RetryWhileLocked(() =>
@@ -139,6 +168,8 @@ async function InstallTriggers(
 
 /**
  * Puts the change-log triggers on a table, once per process however many feeds ask for them.
+ * When the table already holds all three as `TriggerStatements` writes them, it sends no DDL and
+ * takes no lock on the table, so a process started next to open writes does not hold them up.
  *
  * Installed the first time something watches a table rather than at convergence, because a trigger
  * installed at convergence taxes every write to every table forever whether or not anything ever
@@ -167,12 +198,14 @@ export function EnsureTriggers(
   if (known) {
     return known;
   }
-  const pending = InstallTriggers(schemaId, tableId).catch((err: unknown) => {
-    if (triggersReady.get(key) === pending) {
-      triggersReady.delete(key);
-    }
-    throw err;
-  });
+  const pending = InstallTriggers(schemaId, tableId)
+    .then(WakeReaper)
+    .catch((err: unknown) => {
+      if (triggersReady.get(key) === pending) {
+        triggersReady.delete(key);
+      }
+      throw err;
+    });
   triggersReady.set(key, pending);
   return pending;
 }
@@ -192,19 +225,19 @@ function SeedStatements(schemaName: string): string[] {
   return [CreateSchemaSql(schemaName)];
 }
 
-async function PlanSchema(
-  client: PoolClient,
+function PlanSchema(
   schemaName: string,
   plans: readonly TablePlan[],
+  actuals: readonly ActualTable[],
   mode: MigrationMode,
-): Promise<SchemaChanges> {
+): SchemaChanges {
   const merged: SchemaChanges = {
     alteredTables: [],
     statements: SeedStatements(schemaName),
     warnings: [],
   };
-  for (const plan of plans) {
-    const actual = await ReadTable(client, schemaName, plan.table);
+  for (const [position, plan] of plans.entries()) {
+    const actual = actuals[position];
     const table = PlanTable(schemaName, plan, actual, mode);
     if (actual.columns.length > 0 && table.statements.length > 0) {
       merged.alteredTables.push(plan.table);
@@ -243,7 +276,9 @@ function ConvergeTablesLocked(
       return true;
     }
     const mode = GetOptions().migrations;
-    const changes = await PlanSchema(client, schemaName, plans, mode);
+    const names = plans.map((plan) => plan.table);
+    const actuals = await ReadTables(client, schemaName, names);
+    const changes = PlanSchema(schemaName, plans, actuals, mode);
     if (!(await TryTableLocks(client, schemaName, changes.alteredTables))) {
       return false;
     }
@@ -255,12 +290,40 @@ function ConvergeTablesLocked(
 }
 
 /**
+ * Whether the read shared by every schema that is starting shows nothing to apply to this one. A
+ * definition with no table is never shown converged, since its PostgreSQL schema may be missing.
+ */
+async function IsConverged(
+  schemaName: string,
+  plans: readonly TablePlan[],
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const tables = await ReadShared(schemaName);
+  if (!tables || plans.length === 0) {
+    return false;
+  }
+  if (!isCurrent()) {
+    return true;
+  }
+  const actuals = plans.map((plan) => tables.get(plan.table) ?? ABSENT_TABLE);
+  const mode = GetOptions().migrations;
+  const changes = PlanSchema(schemaName, plans, actuals, mode);
+  if (changes.statements.length > SeedStatements(schemaName).length) {
+    return false;
+  }
+  WarnOnce(changes.warnings);
+  return true;
+}
+
+/**
  * Brings a registered schema's PostgreSQL schema, tables and columns in line with its definition,
  * and answers the table plans `BuildIndexes` converges the secondary indexes from.
  *
  * The desired plan is a pure function of the definition, so it is built once up front and the
  * retried region is introspect, diff and apply — only the catalog state can go stale between
  * attempts.
+ *
+ * A schema that {@link ShareReads} shows converged is done there, without a transaction of its own.
  *
  * Processes converging the same schema take turns through a transaction-scoped advisory lock per
  * schema, awaited with `pg_advisory_xact_lock`, and the one that goes second re-reads the catalog
@@ -289,6 +352,9 @@ export async function ConvergeTables(
   const schemaName = SchemaName(schemaId);
   const plans = BuildSchemaPlan(schema, model);
   await EnsureRegistry();
+  if (await IsConverged(schemaName, plans, isCurrent)) {
+    return plans;
+  }
   await RetryWhileLocked(() =>
     RetryOnDuplicateObject(() =>
       ConvergeTablesLocked(schemaName, plans, isCurrent),

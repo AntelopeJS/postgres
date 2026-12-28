@@ -50,6 +50,7 @@ function Catalog(column: NativeColumn): CatalogColumn {
     notNull: true,
     hasDefault: false,
     generated: false,
+    foldsText: false,
     identity: "",
     comment: null,
     enumLabels: null,
@@ -220,10 +221,13 @@ describe("comparisons against an external relation's own column types", () => {
     expect(sql).to.match(/\("t\d+"\."id" = "t0"\."account_id"\)/);
   });
 
-  it("correlates an array key with a bigint key by membership alone", () => {
+  it("correlates an array key with a bigint key by its members as bigints, beside the membership", () => {
     const sql = Sql(Table("contacts").lookup(Table("accounts"), "tags", "_id"));
+    expect(sql).to.contain(
+      `WHERE ("t1"."id" = ANY (ARRAY(SELECT ((CASE WHEN pg_input_is_valid(listed, 'bigint') THEN listed END)::bigint) FROM `,
+    );
     expect(sql).to.match(
-      /WHERE \(to_jsonb\("t0"\."tags"\) @> to_jsonb\(\("t1"\."id"\)::text\)\)/,
+      /AND \(to_jsonb\("t0"\."tags"\) @> to_jsonb\(\("t1"\."id"\)::text\)\)/,
     );
   });
 

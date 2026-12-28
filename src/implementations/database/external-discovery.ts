@@ -12,7 +12,9 @@ import type {
   RelationSummary,
 } from "@antelopejs/interface-database-catalog";
 
-import { Query } from "../../connection";
+import { DatabaseError, type QueryResult } from "pg";
+
+import { AcquireClient, Query } from "../../connection";
 import { AccessOf, RELATIONS_SQL, type RelationRow } from "./external-access";
 import {
   type CatalogColumn,
@@ -142,15 +144,55 @@ export async function ReadNamedRelationRows(
   return (await Query<RelationRow>(NAMED_RELATIONS_SQL, [relations])).rows;
 }
 
-/** The planner's row estimate, for a relation the server keeps no statistics on. */
-async function PlannedRows(row: RelationRow): Promise<number | null> {
+function ExplainSql(row: RelationRow): string {
+  return `EXPLAIN (FORMAT JSON) SELECT * FROM ${QualifiedName(row.schema, row.name)}`;
+}
+
+function PlanRowsOf(result: QueryResult<PlanRow>): number | null {
   try {
-    const sql = `EXPLAIN (FORMAT JSON) SELECT * FROM ${QualifiedName(row.schema, row.name)}`;
-    const [plan] = (await Query<PlanRow>(sql)).rows;
-    return plan["QUERY PLAN"][0].Plan["Plan Rows"];
+    return result.rows[0]["QUERY PLAN"][0].Plan["Plan Rows"];
   } catch {
     return null;
   }
+}
+
+/** The planner's row estimate, for a relation the server keeps no statistics on. */
+function PlannedRows(row: RelationRow): Promise<number | null> {
+  return Query<PlanRow>(ExplainSql(row)).then(PlanRowsOf, () => null);
+}
+
+/**
+ * {@link PlannedRows} of each of `rows`, every `EXPLAIN` its own statement, sent on one client
+ * without waiting for each answer unless `query_timeout` is set or the client is `pg-native`. One
+ * that fails other than with a `DatabaseError` is sent again through the pool once the client is back.
+ */
+async function PlannedRowsOf(rows: RelationRow[]): Promise<(number | null)[]> {
+  const client = await AcquireClient();
+  const sending: { pipeline: boolean } = client;
+  const isPipelined =
+    !("native" in client) && !client.connectionParameters.query_timeout;
+  sending.pipeline = isPipelined;
+  const answers = await Promise.allSettled(
+    isPipelined
+      ? rows.map((row) => client.query<PlanRow>(ExplainSql(row)))
+      : [],
+  );
+  sending.pipeline = false;
+  client.release(answers.some(({ status }) => status === "rejected"));
+  if (!isPipelined) {
+    return Sequentially(rows, PlannedRows);
+  }
+  const planned: (number | null)[] = [];
+  for (const [index, answer] of answers.entries()) {
+    if (answer.status === "fulfilled") {
+      planned.push(PlanRowsOf(answer.value));
+    } else if (answer.reason instanceof DatabaseError) {
+      planned.push(null);
+    } else {
+      planned.push(await PlannedRows(rows[index]));
+    }
+  }
+  return planned;
 }
 
 interface Estimate {
@@ -158,11 +200,8 @@ interface Estimate {
   estimate: EstimateSource | null;
 }
 
-/**
- * Statistics where the relation was analyzed, else the live-tuple counter the server keeps without
- * `ANALYZE`, else the planner's estimate — which is all a view has.
- */
-export async function EstimateOf(row: RelationRow): Promise<Estimate> {
+/** The estimate the catalog row gives without asking the planner, if it gives one. */
+function KnownEstimate(row: RelationRow): Estimate | undefined {
   if (row.analyzed && row.statistics !== null) {
     return { estimatedRows: row.statistics, estimate: "statistics" };
   }
@@ -172,10 +211,31 @@ export async function EstimateOf(row: RelationRow): Promise<Estimate> {
   if (!row.readable) {
     return { estimatedRows: null, estimate: null };
   }
-  const planned = await PlannedRows(row);
+  return undefined;
+}
+
+function PlannedEstimate(planned: number | null): Estimate {
   return planned === null
     ? { estimatedRows: null, estimate: null }
     : { estimatedRows: planned, estimate: "plan" };
+}
+
+/**
+ * Statistics where the relation was analyzed, else the live-tuple counter the server keeps without
+ * `ANALYZE`, else the planner's estimate — which is all a view has.
+ */
+export async function EstimateOf(row: RelationRow): Promise<Estimate> {
+  return KnownEstimate(row) ?? PlannedEstimate(await PlannedRows(row));
+}
+
+/** {@link EstimateOf} of each of `rows`, a client borrowed only when one of them needs the planner. */
+async function EstimatesOf(rows: RelationRow[]): Promise<Estimate[]> {
+  const unplanned = rows.filter((row) => !KnownEstimate(row));
+  const planned = unplanned.length > 0 ? await PlannedRowsOf(unplanned) : [];
+  return rows.map(
+    (row) =>
+      KnownEstimate(row) ?? PlannedEstimate(planned[unplanned.indexOf(row)]),
+  );
 }
 
 /** The key registration aliases `_id` to: the same choice, over the same columns. */
@@ -191,15 +251,16 @@ export function KeyFrom(
   return { columns: key.columns, source: key.primary ? "primary" : "unique" };
 }
 
-async function SummaryOf(
+function SummaryOf(
   row: RelationRow,
   key: RelationKey | null,
-): Promise<RelationSummary> {
+  estimate: Estimate,
+): RelationSummary {
   return {
     schema: row.schema,
     name: row.name,
     kind: KindOf(row),
-    ...(await EstimateOf(row)),
+    ...estimate,
     key,
     ...AccessOf(row),
     comment: row.comment,
@@ -224,14 +285,16 @@ export async function Summarize(
   rows: RelationRow[],
 ): Promise<RelationSummary[]> {
   return InReads(rows, async (read, oids) => {
-    const [columns, indexes] = await Promise.all([
+    const [columns, indexes, estimates] = await Promise.all([
       ReadByRelation<CatalogColumn & Related>(COLUMNS_SQL, oids),
       ReadByRelation<CatalogIndex & Related>(INDEXES_SQL, oids),
+      EstimatesOf(read),
     ]);
-    return Sequentially(read, (row) =>
+    return read.map((row, index) =>
       SummaryOf(
         row,
         KeyFrom(indexes.get(row.oid) ?? [], columns.get(row.oid) ?? []),
+        estimates[index],
       ),
     );
   });
@@ -305,31 +368,34 @@ export async function DescribeRows(
   rows: RelationRow[],
 ): Promise<RelationDescription[]> {
   return InReads(rows, async (read, oids) => {
-    const [columns, indexes, references] = await Promise.all([
+    const [columns, indexes, references, estimates] = await Promise.all([
       ReadByRelation<CatalogColumn & Related>(COLUMNS_SQL, oids),
       ReadByRelation<CatalogIndex & Related>(INDEXES_SQL, oids),
       ReadByRelation<ReferenceRow & Related>(REFERENCES_SQL, oids),
+      EstimatesOf(read),
     ]);
-    return Sequentially(read, (row) =>
+    return read.map((row, index) =>
       DescribeRow(
         row,
         columns.get(row.oid) ?? [],
         indexes.get(row.oid) ?? [],
         references.get(row.oid) ?? [],
+        estimates[index],
       ),
     );
   });
 }
 
-async function DescribeRow(
+function DescribeRow(
   row: RelationRow,
   columns: CatalogColumn[],
   indexes: CatalogIndex[],
   references: ReferenceRow[],
-): Promise<RelationDescription> {
+  estimate: Estimate,
+): RelationDescription {
   const relation = RelationName(row);
   return {
-    ...(await SummaryOf(row, KeyFrom(indexes, columns))),
+    ...SummaryOf(row, KeyFrom(indexes, columns), estimate),
     columns: columns.map((column) => DescribeColumn(column, relation)),
     indexes: indexes.filter((index) => index.columns.length > 0).map(IndexOf),
     references: references
