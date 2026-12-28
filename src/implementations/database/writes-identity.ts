@@ -3,6 +3,7 @@ import {
   IsQueryStage,
   UpdatesByFunction,
 } from "@antelopejs/interface-database/common";
+import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import { AsJson } from "./readings";
 import { FIRST_OPERAND } from "./stage";
@@ -89,15 +90,14 @@ function LengthPrefixedKey(alias: string): string {
 }
 
 function PickedFirst(
-  { relation }: WriteTarget,
+  { relation, instance }: WriteTarget,
   context: DecodingContext,
 ): TargetedRows {
   const { alias } = relation;
+  const crossInstance = instance === CROSS_INSTANCE;
+  const pairKey = crossInstance ? `, ${LengthPrefixedKey(alias)} AS "key"` : "";
   const picks: RowPicks = {
-    sql: Render(
-      relation,
-      `${KeyTuple(alias)}, ${LengthPrefixedKey(alias)} AS "key"`,
-    ),
+    sql: Render(relation, `${KeyTuple(alias)}${pairKey}`),
     params: context.params.all(),
     instances: [],
     ids: [],
@@ -110,7 +110,9 @@ function PickedFirst(
     conditions: [
       OneOf(QualifiedColumn(WRITE_ALIAS, INSTANCE_COLUMN), picks.instances),
       OneOf(QualifiedColumn(WRITE_ALIAS, ID_COLUMN), picks.ids),
-      OneOf(LengthPrefixedKey(WRITE_ALIAS), picks.keys),
+      ...(crossInstance
+        ? [OneOf(LengthPrefixedKey(WRITE_ALIAS), picks.keys)]
+        : []),
       namesEveryParameter,
     ],
     picks,

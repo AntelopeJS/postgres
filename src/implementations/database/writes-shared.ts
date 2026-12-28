@@ -76,6 +76,7 @@ export interface RowPicks {
   params: unknown[];
   instances: string[];
   ids: string[];
+  /** The instance and `_id` of each row as one text, read and bound only under `CROSS_INSTANCE`. */
   keys: string[];
 }
 
