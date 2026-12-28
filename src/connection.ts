@@ -8,6 +8,7 @@ import {
   type QueryResultRow,
 } from "pg";
 
+import { Clients } from "./clients";
 import { Logger } from "./logger";
 import {
   ClearOptions,
@@ -63,7 +64,7 @@ const SLOW_ACQUIRE_MS = 10_000;
  */
 const SLOW_ACQUIRE = `no PostgreSQL client has become available in ${SLOW_ACQUIRE_MS} ms: either every pooled connection is checked out — a cursor holds one for as long as it is iterated — or a new connection is not being answered. Raise pool.max, or set pool.connectionTimeoutMillis to fail rather than wait`;
 
-let pool: Pool | undefined;
+let clients: Clients | undefined;
 let connectFailure: string | undefined;
 let isWaiting = false;
 let disconnecting = 0;
@@ -204,7 +205,7 @@ export async function Connect(options?: Options) {
     ClearOptions();
     throw err;
   }
-  pool = created;
+  clients = new Clients(created);
   Logger.Info(CONNECTED);
 }
 
@@ -261,8 +262,8 @@ export async function SettleBeforeDisconnect(endPool: PoolTeardown) {
 }
 
 async function EndPool() {
-  const current = pool;
-  pool = undefined;
+  const current = clients;
+  clients = undefined;
   connectFailure = undefined;
   ClearOptions();
   if (current) {
@@ -276,12 +277,16 @@ export async function Disconnect() {
   await SettleBeforeDisconnect(EndPool);
 }
 
-/** Answers the pool, or refuses with why there is none: the recorded failure, or no construct yet. */
-export function GetPool(): Pool {
-  if (!pool) {
+function GetClients(): Clients {
+  if (!clients) {
     throw new Error(`${NOT_CONNECTED}: ${connectFailure ?? NOT_CONSTRUCTED}`);
   }
-  return pool;
+  return clients;
+}
+
+/** Answers the pool, or refuses with why there is none: the recorded failure, or no construct yet. */
+export function GetPool(): Pool {
+  return GetClients().pool;
 }
 
 /** Refuses as {@link GetPool} does when the instance has no connection. */
@@ -430,7 +435,7 @@ export function GuardHeldClient(client: PoolClient): PoolClient {
  * next acquisition to settle, which is the same edge the reaper reports its failures on.
  */
 export function AcquireClient(): Promise<PoolClient> {
-  const current = GetPool();
+  const current = GetClients();
   const slow = setTimeout(WarnSlowAcquire, SLOW_ACQUIRE_MS);
   slow.unref();
   return current
