@@ -70,6 +70,10 @@ const SALES_DEFINITION: SchemaDefinition = {
     indexes: {},
   },
   daily_signups: { fields: { day: "date", n: "number" }, indexes: {} },
+  far_dates: {
+    fields: { _id: "string", day: "date", kind: "string" },
+    indexes: {},
+  },
   w_accounts: {
     fields: {
       _id: "string",

@@ -134,6 +134,11 @@ function Ordered(operand: Compiled): Compiled {
 /** Both orderings share one rule and one cast — see {@link Minimum}. */
 function Extremum(func: string): Aggregation {
   return (operand, distinct, kept) => {
+    const native = operand.native;
+    if (native?.ordered) {
+      const applied = Applied(func, native.sql, distinct, kept);
+      return { sql: `(${native.ordered(applied)})`, type: operand.type };
+    }
     const ordered = Ordered(operand);
     const applied = Applied(func, ordered.sql, distinct, kept);
     return ordered.type.kind === "float"
@@ -156,6 +161,10 @@ function Extremum(func: string): Aggregation {
  * *plan* time with `42846`, which means it could never read a row on any dataset at all. Casting
  * exactly where the result is a number is what keeps a numeric one from reaching the driver as an
  * unparsed string without breaking the other two readings.
+ *
+ * A date or timestamp column is reduced bare and only its result is read as an instant, so the
+ * column's index answers an unfiltered `min` or `max`. A filtered one outside a group keeps reading
+ * each row: reduced bare, the index would be walked until a row matches, however far that row lies.
  */
 export const Minimum: Aggregation = Extremum(MINIMUM);
 
@@ -192,7 +201,12 @@ function SetAggregate(relation: Relation, value: Compiled): Relation {
 function AggregateStage(aggregate: Aggregation): PipelineStage {
   return (relation, stage, context) => {
     const prepared = Prepare(relation, AGGREGATE_BLOCKERS, context);
-    return SetAggregate(prepared, aggregate(Operand(prepared, stage)));
+    const operand = Operand(prepared, stage);
+    const filtered = prepared.where.length > 0 && operand.native;
+    const read = filtered
+      ? { ...operand, native: { ...filtered, ordered: undefined } }
+      : operand;
+    return SetAggregate(prepared, aggregate(read));
   };
 }
 
