@@ -12,6 +12,7 @@ import { CHANGE_LOG_STATEMENTS, TriggerStatements } from "./changes";
 import { GetPool } from "../../connection";
 import { BuildSchemaPlan, CreateSchemaSql, type TablePlan } from "./ddl";
 import { PlanTable } from "./convergence";
+import { WakeReaper } from "./reaper";
 import {
   InTransaction,
   LockKey,
@@ -167,12 +168,14 @@ export function EnsureTriggers(
   if (known) {
     return known;
   }
-  const pending = InstallTriggers(schemaId, tableId).catch((err: unknown) => {
-    if (triggersReady.get(key) === pending) {
-      triggersReady.delete(key);
-    }
-    throw err;
-  });
+  const pending = InstallTriggers(schemaId, tableId)
+    .then(WakeReaper)
+    .catch((err: unknown) => {
+      if (triggersReady.get(key) === pending) {
+        triggersReady.delete(key);
+      }
+      throw err;
+    });
   triggersReady.set(key, pending);
   return pending;
 }

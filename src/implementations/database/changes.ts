@@ -136,6 +136,13 @@ const REMOVED_BODY = LogInsert(
   `${OLD_ROW}.${INSTANCE}, ${QuoteLiteral(REMOVED)}, ${WholeRow(OLD_ROW)} FROM ${OLD_TABLE_ALIAS} ${OLD_ROW}`,
 );
 
+/** The names of the trigger functions in the registry schema that every change trigger executes. */
+export const TRIGGER_FUNCTIONS: readonly string[] = [
+  ADDED_FUNCTION,
+  MODIFIED_FUNCTION,
+  REMOVED_FUNCTION,
+];
+
 /**
  * The log, the reaper's high-water row, and the three trigger functions that fill the first.
  *

@@ -11,6 +11,7 @@ import {
   REAPED,
   SEQ_COLUMN,
   SINGLETON_COLUMN,
+  TRIGGER_FUNCTIONS,
 } from "./changes";
 
 /**
@@ -25,13 +26,23 @@ const PASSES_PER_WINDOW = 2;
 /** A retention short enough to divide below this is still worth one pass per timer tick. */
 const SHORTEST_INTERVAL_MS = 1;
 
+/** How long the passes stop once no table carries a change trigger and the log is empty. */
+const REST_MS = 3_600_000;
+
 const RETENTION_PARAM = "$1";
 const LOCK_PARAM = "$1";
 const REGCLASS_PARAM = "$1";
+const SCHEMA_PARAM = "$2";
+const FUNCTIONS_PARAM = "$3";
 
 const LOG_REGCLASS = `${REGISTRY_SCHEMA}.${CHANGE_LOG_TABLE}`;
 
-const PRESENT = `SELECT to_regclass(${REGCLASS_PARAM}) IS NOT NULL AS "present"`;
+const PRESENT = `SELECT to_regclass(${REGCLASS_PARAM}) IS NOT NULL AS "present", EXISTS (
+  SELECT FROM pg_trigger t
+  JOIN pg_proc p ON p.oid = t.tgfoid AND p.proname = ANY(${FUNCTIONS_PARAM}::text[])
+  JOIN pg_namespace n ON n.oid = p.pronamespace AND n.nspname = ${SCHEMA_PARAM}
+) AS "watched"`;
+const LOGGED = `SELECT EXISTS (SELECT FROM ${LOG}) AS "logged"`;
 const TAKE_LOCK = `SELECT pg_try_advisory_lock(${LOCK_PARAM}) AS "took"`;
 const RELEASE_LOCK = `SELECT pg_advisory_unlock(${LOCK_PARAM})`;
 
@@ -66,6 +77,16 @@ export interface ReapClient {
 let timer: NodeJS.Timeout | undefined;
 let isReaping = false;
 let isFailing = false;
+let restingTicks = 0;
+
+function Rest(retentionMs: number): void {
+  restingTicks = Math.ceil(REST_MS / ReapInterval(retentionMs)) - 1;
+}
+
+/** Ends a rest at once, for a process that has just installed change triggers. */
+export function WakeReaper(): void {
+  restingTicks = 0;
+}
 
 /**
  * Deletes everything past its retention, under the advisory lock, giving the lock back on every
@@ -83,13 +104,21 @@ let isFailing = false;
  * Answers whether the delete actually ran, which the two early returns make a different question
  * from "did this throw": another process holding the lock is the ordinary case on every deployment
  * of more than one, and reading it as a reap would let it stand in for one that failed.
+ *
+ * A missing log, or one that no table's trigger writes to and that is empty after the delete,
+ * starts the rest that `StartReaper` describes.
  */
 export async function ReapOnce(
   client: ReapClient,
   retentionMs: number,
 ): Promise<boolean> {
-  const present = await client.query(PRESENT, [LOG_REGCLASS]);
+  const present = await client.query(PRESENT, [
+    LOG_REGCLASS,
+    REGISTRY_SCHEMA,
+    TRIGGER_FUNCTIONS,
+  ]);
   if (!present.rows[0]?.present) {
+    Rest(retentionMs);
     return false;
   }
   const lock = await client.query(TAKE_LOCK, [REAP_LOCK_KEY]);
@@ -98,6 +127,12 @@ export async function ReapOnce(
   }
   try {
     await client.query(REAP, [retentionMs]);
+    if (
+      !present.rows[0].watched &&
+      !(await client.query(LOGGED, [])).rows[0]?.logged
+    ) {
+      Rest(retentionMs);
+    }
   } finally {
     await client.query(RELEASE_LOCK, [REAP_LOCK_KEY]);
   }
@@ -143,6 +178,10 @@ async function Tick(): Promise<void> {
   if (isReaping) {
     return;
   }
+  if (restingTicks > 0) {
+    restingTicks -= 1;
+    return;
+  }
   isReaping = true;
   try {
     if (await Borrowed(GetOptions().changeRetentionMs)) {
@@ -169,6 +208,9 @@ export function ReapInterval(retentionMs: number): number {
  * a table watched once carries its triggers forever, so the log grows whether or not any feed is
  * still open, and a database whose watchers have all exited would otherwise grow without bound. A
  * process that never opens a feed still reaps, because it may be the only one left connected.
+ * When no table carries a change trigger and the log is empty, nothing can fill it, so the ticks do
+ * nothing for an hour and leave an idle database alone. Installing triggers in this process ends
+ * the rest; rows logged through triggers another process installed wait at most until it ends.
  *
  * The timer is `unref`'d for the same reason the cursor reaper's is — a timer that keeps the event
  * loop alive turns a clean exit into a hang, and the conformance runner exits on its own.
@@ -184,6 +226,7 @@ export function StartReaper(): void {
   StopReaper();
   isFailing = false;
   isReaping = false;
+  WakeReaper();
   const started = setInterval(() => {
     void Tick();
   }, ReapInterval(GetOptions().changeRetentionMs));
