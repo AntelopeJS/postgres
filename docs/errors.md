@@ -111,6 +111,7 @@ A group's callback accepts `filter`, `map`, `distinct`, `count`, `sum`, `avg`, `
 | `mode: "external"` with no `url`, or an empty one                                                                                                | `mode "external" needs a non-empty config.url; set it through the project's envOverrides`          |
 | Queried with no configuration set                                                                                                                | `PostgreSQL adapter is not configured: construct() has not run yet`                                |
 | Queried with no pool open                                                                                                                        | `PostgreSQL adapter is not connected: construct() has not run yet`                                 |
+| Still waiting for a pooled connection when `destroy()` or a reload ended the pool                                                                | `the PostgreSQL pool ended before it had a connection to give, so nothing ran`                     |
 
 Both suffixes name the common cause, not the only one. `construct()` clears the configuration and leaves no pool when it fails to reach the server. A query therefore answers these messages after a failed startup too, and after `destroy()`. An external instance that started without a connection answers `PostgreSQL adapter is not connected: {reason}` instead. See [A connection that fails at startup](./external-mode.md#a-connection-that-fails-at-startup).
 
