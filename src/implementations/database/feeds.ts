@@ -23,7 +23,11 @@ import {
   RecordPoll,
   UnreadSql,
 } from "./feed-fence";
-import { Query, RegisterBeforeDisconnect } from "../../connection";
+import {
+  IsDisconnecting,
+  Query,
+  RegisterBeforeDisconnect,
+} from "../../connection";
 import {
   CompileFeed,
   DOC_KEY,
@@ -187,8 +191,6 @@ const REMEMBERED_ENDINGS = 1024;
 
 const feeds = new Map<number, FeedState>();
 const retired: number[] = [];
-
-let isSweeping = false;
 
 function Ignore() {}
 
@@ -522,7 +524,7 @@ async function Advance(
   stages: QueryStage[],
   options: ResolvedOptions,
 ): Promise<unknown[]> {
-  if (isSweeping) {
+  if (IsDisconnecting()) {
     Retire(reqId, state, CLOSED);
   }
   for (;;) {
@@ -589,19 +591,13 @@ export function CloseOneFeed(reqId: number): Promise<void> {
  * Ends every feed, and is registered to run before the pool is ended.
  *
  * A feed holds no pool client, so this is not `cursors.ts`' leak sweep — it exists so an abandoned
- * feed's pending read resolves an empty batch instead of being left suspended forever, and so a
- * read starting during the sweep ends rather than opening a connection the teardown will not wait
- * for. Teardown is an ending, not a loss, which is why it resolves rather than rejects.
+ * feed's pending read resolves an empty batch instead of being left suspended forever. A read that
+ * starts later in the teardown ends on {@link IsDisconnecting}. Teardown is an ending, not a loss,
+ * which is why it resolves rather than rejects.
  */
-export async function CloseAllFeeds(): Promise<void> {
-  isSweeping = true;
-  try {
-    for (const [reqId, state] of feeds.entries()) {
-      Retire(reqId, state, CLOSED);
-    }
-    await Promise.resolve();
-  } finally {
-    isSweeping = false;
+export function CloseAllFeeds(): void {
+  for (const [reqId, state] of feeds.entries()) {
+    Retire(reqId, state, CLOSED);
   }
 }
 

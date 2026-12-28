@@ -1,3 +1,4 @@
+import { SettleBeforeDisconnect } from "../../connection";
 import assert from "node:assert";
 import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
@@ -440,8 +441,17 @@ describe("the three ways a change feed ends", () => {
     const { read } = Reader([{ scanned_to: "0" }, { events: [] }]);
     const reqId = NewReqId();
     const pending = WhileConfigured(() => Step(reqId, read));
-    await CloseAllFeeds();
+    CloseAllFeeds();
     expect(await pending).to.deep.equal([]);
+  });
+
+  it("resolves a read that starts while the pool is ending, where a poll of an ended pool fails and is retried for ever", async () => {
+    const { read } = Reader([{ scanned_to: "0" }, { events: [] }]);
+    let late: unknown[] | undefined;
+    await SettleBeforeDisconnect(async () => {
+      late = await WhileConfigured(() => Step(NewReqId(), read));
+    });
+    expect(late).to.deep.equal([]);
   });
 });
 

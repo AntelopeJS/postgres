@@ -40,6 +40,20 @@ describe("the cursor registry", () => {
     }
   });
 
+  it("opens a cursor read for the first time after it has forgotten the ones before and after it", async () => {
+    await OverflowEndings();
+    const unread = NextReqId();
+    await OverflowEndings();
+    await OverflowEndings();
+    const log = Recorder();
+    const open = Reopening(log, 1, 2);
+    expect(await Drain(unread, open)).to.deep.equal([[1, 2]]);
+    await OverflowEndings();
+    const err = await Rejection(Read(unread, open));
+    expect(err.message).to.contain(FORGOTTEN_HINT);
+    expect(log.acquires).to.equal(1);
+  });
+
   it("refuses a reqId whose exhaustion it has forgotten, rather than re-opening it", async () => {
     const log = Recorder();
     const reqId = NextReqId();
