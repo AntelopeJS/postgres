@@ -6,11 +6,24 @@ import {
   type StagedObject,
 } from "@antelopejs/interface-database/common";
 
-import { IsArray } from "./types";
+import {
+  BOOL,
+  FLOAT,
+  IsArray,
+  PhysicalType,
+  type SqlType,
+  TEXT,
+  TIMESTAMP,
+} from "./types";
 import { StoredAs } from "./readings";
 import { DecodeValue } from "./value";
 import type { DecodingContext } from "./context";
-import { type Compiled, QualifiedColumn } from "./sql";
+import {
+  type Compiled,
+  QualifiedColumn,
+  QuoteIdentifier,
+  type ScalarParam,
+} from "./sql";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import {
   ID_COLUMN,
@@ -38,11 +51,19 @@ const SINGLE_FIELD = 1;
 const CONTAINS = "@>";
 
 /**
- * The most keys a `getAll` has PostgreSQL decode once each. Decoded per row, a few composite keys
- * take seconds where stale statistics make it scan. Each part decoded once is a subquery of its own,
- * whose planning outweighs the decoding past about this many keys.
+ * The most values the keys of a `getAll` bind as a parameter each. A statement takes 65,535
+ * parameters, so the scalar keys of a longer list travel as one array per field of the index. Under
+ * it, separate parameters let PostgreSQL plan for the number of keys, which a sorted page needs.
  */
-const MOST_KEYS_DECODED_ONCE = 1000;
+const MOST_VALUES_BOUND_ALONE = 30_000;
+
+/** The type each kind of scalar key binds as, which is the one {@link DecodeValue} gives it. */
+const SCALAR_TYPES = {
+  text: TEXT,
+  number: FLOAT,
+  boolean: BOOL,
+  date: TIMESTAMP,
+} as const;
 
 /** A key as a selection stage records it: an expression, one index value, or a compound tuple. */
 type RecordedKey = StagedObject | IndexBound;
@@ -57,7 +78,6 @@ interface KeySelection {
   indexId: string | undefined;
   stage: QueryStage;
   context: DecodingContext;
-  decodeOnce?: boolean;
 }
 
 /**
@@ -130,10 +150,16 @@ function KeyValue(
     selection.stage,
     index,
   );
+  return StoredKey(value, column, operator);
+}
+
+function StoredKey(
+  value: Compiled,
+  column: Compiled,
+  operator: string,
+): string {
   const stored = StoredAs(value, column.type);
-  return column.native
-    ? column.native.bind(stored.sql, operator, selection.decodeOnce)
-    : stored.sql;
+  return column.native ? column.native.bind(stored.sql, operator) : stored.sql;
 }
 
 /** An array at the top level is always a list of keys, which is what the varargs form means. */
@@ -188,25 +214,125 @@ function RequireAddressable(selection: KeySelection): void {
   );
 }
 
+/** Scalar keys whose values have the same types, as one list of values per field of the index. */
+interface KeyColumns {
+  types: SqlType[];
+  values: ScalarParam[][];
+}
+
+/** The scalar keys grouped by the types of their values, and every other key as it was recorded. */
+interface SortedKeys {
+  scalar: KeyColumns[];
+  others: RecordedKey[];
+}
+
+interface ScalarKey {
+  type: SqlType;
+  value: ScalarParam;
+}
+
+function ScalarOf(key: RecordedKey): ScalarKey | undefined {
+  const member = ClassifyMember(key);
+  switch (member.kind) {
+    case "text":
+    case "number":
+    case "boolean":
+    case "date":
+      return { type: SCALAR_TYPES[member.kind], value: member.value };
+    default:
+      return undefined;
+  }
+}
+
+function SortKeys(keys: RecordedKey[], width: number): SortedKeys {
+  const scalar = new Map<string, KeyColumns>();
+  const others: RecordedKey[] = [];
+  for (const key of keys) {
+    const parts = width > SINGLE_FIELD && Array.isArray(key) ? key : [key];
+    const read = parts.map(ScalarOf).filter((part) => part !== undefined);
+    if (read.length !== width || parts.length !== width) {
+      others.push(key);
+      continue;
+    }
+    const kinds = read.map((part) => part.type.kind).join();
+    const group = scalar.get(kinds) ?? {
+      types: read.map((part) => part.type),
+      values: read.map(() => []),
+    };
+    read.forEach((part, position) => group.values[position].push(part.value));
+    scalar.set(kinds, group);
+  }
+  return { scalar: [...scalar.values()], others };
+}
+
+function Row(parts: string[]): string {
+  return parts.length === SINGLE_FIELD ? parts[0] : `(${parts.join(", ")})`;
+}
+
+/** What a listed key compares with a column: one value, or one per column of a composite key. */
+function ListedParts(value: Compiled, column: Compiled): string[] {
+  const parts = column.native?.parts;
+  return parts
+    ? parts(StoredAs(value, column.type).sql, EQUALITY)
+    : [StoredKey(value, column, EQUALITY)];
+}
+
+/**
+ * Matches keys bound as one array per field. The list is materialized, so that each key is decoded
+ * once: a condition that PostgreSQL tests on every row would otherwise decode every key each time.
+ */
+function Listed(selection: KeySelection, keys: KeyColumns): string {
+  const { columns, context } = selection;
+  const alias = context.nextAlias();
+  const names = keys.types.map((_, position) => `k${position}`);
+  const lists = keys.types.map(
+    (type, position) =>
+      `${context.params.add(keys.values[position])}::${PhysicalType(type)}[]`,
+  );
+  const stored = columns.flatMap((column, position) => {
+    const sql = QualifiedColumn(alias, names[position]);
+    return ListedParts({ sql, type: keys.types[position] }, column);
+  });
+  const list = `unnest(${lists.join(", ")}) AS ${QuoteIdentifier(alias)}(${names.join(", ")})`;
+  const addressed = Row(columns.map((column) => column.sql));
+  return IsArray(columns[0].type)
+    ? `EXISTS (SELECT FROM ${list} WHERE ${addressed} ${CONTAINS} ${Row(stored)})`
+    : `${addressed} IN (WITH keys AS MATERIALIZED (SELECT ${stored.join(", ")} FROM ${list}) SELECT * FROM keys)`;
+}
+
+/** Matches keys that each stand in the statement on their own. */
+function Spelled(selection: KeySelection, keys: RecordedKey[]): string {
+  const columns = selection.columns;
+  if (IsArray(columns[0].type)) {
+    return Contained(selection, keys);
+  }
+  const tuples = keys.map((key) => KeyTuple(selection, key));
+  const addressed = Row(columns.map((column) => column.sql));
+  return `${addressed} IN (${tuples.join(", ")})`;
+}
+
 /**
  * Matches a key list against one column, or a list of key tuples against a row of them.
- * An empty list is `FALSE`; a column declared as an array takes {@link Contained} instead.
+ * An empty list is `FALSE`; a column declared as an array is matched by containment.
  */
 function KeySet(selection: KeySelection, keys: RecordedKey[]): string {
   if (keys.length === 0) {
     return NO_KEYS;
   }
-  const columns = selection.columns;
-  if (columns.length === SINGLE_FIELD && IsArray(columns[0].type)) {
-    return Contained(selection, keys);
+  const width = selection.columns.length;
+  if (width > SINGLE_FIELD) {
+    RequireAddressable(selection);
   }
-  RequireAddressable(selection);
-  const tuples = keys.map((key) => KeyTuple(selection, key));
-  const addressed =
-    columns.length === SINGLE_FIELD
-      ? columns[0].sql
-      : `(${columns.map((column) => column.sql).join(", ")})`;
-  return `${addressed} IN (${tuples.join(", ")})`;
+  const isComposite = selection.columns[0].native?.parts !== undefined;
+  if (!isComposite && keys.length * width <= MOST_VALUES_BOUND_ALONE) {
+    return Spelled(selection, keys);
+  }
+  const { scalar, others } = SortKeys(keys, width);
+  const tests = scalar.map((group) => Listed(selection, group));
+  if (others.length > 0) {
+    tests.push(Spelled(selection, others));
+  }
+  return tests.join(" OR ");
 }
 
 /**
@@ -254,7 +380,6 @@ const GetAllStage: PipelineStage = (relation, stage, context) => {
   );
   const selection = Selected(relation, stage, context, IndexOption(stage));
   const keys = KeyList(stage.args[FIRST_OPERAND]);
-  selection.decodeOnce = keys.length <= MOST_KEYS_DECODED_ONCE;
   selection.relation.where.push(`(${KeySet(selection, keys)})`);
   return selection.relation;
 };

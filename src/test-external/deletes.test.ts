@@ -261,6 +261,7 @@ for (const each of UNCOUNTED) {
       Array.from({ length }, (_, index) => id(2 * index + 2));
     const KEYS = Keys(100);
     const MANY_KEYS = Keys(300);
+    const MOST_KEYS = Keys(1500);
 
     const Old = (rows: Selection<SalesRow>) =>
       rows.filter((one) => one.key(field).eq(old));
@@ -285,6 +286,11 @@ for (const each of UNCOUNTED) {
         name: "a limit above the matches after keys",
         select: () => Rows(table).getAll(MANY_KEYS).slice(0, ROWS),
         count: MANY_KEYS.length,
+      },
+      {
+        name: "a limit above the matches after more than a thousand keys",
+        select: () => Rows(table).getAll(MOST_KEYS).slice(0, ROWS),
+        count: MOST_KEYS.length,
       },
     ];
 
