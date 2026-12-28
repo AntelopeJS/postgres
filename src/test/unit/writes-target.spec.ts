@@ -55,7 +55,7 @@ function DeletesBounded(selected: string, conditions: string): string {
 /** The clamp a caller-supplied row bound compiles to, at the position the stage bound it. */
 function Bound(position: number): string {
   return (
-    `((CASE WHEN ($${position}::double precision) IS NOT NULL THEN` +
+    `((CASE WHEN ($${position}::double precision) < 'NaN' THEN` +
     ` LEAST(GREATEST(trunc(($${position}::double precision)), 0), ${INT4_MAX}) END)::bigint)`
   );
 }

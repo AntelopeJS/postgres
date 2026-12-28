@@ -1,3 +1,4 @@
+import { SettleBeforeDisconnect } from "../../connection";
 import assert from "node:assert";
 import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
@@ -7,7 +8,9 @@ import { CloseCursor, ReadCursor } from "../../implementations/database/query";
 import {
   CloseAllFeeds,
   CloseOneFeed,
+  type FeedEnvironment,
   IsRegisteredFeed,
+  type LoggedEvent,
 } from "../../implementations/database/feeds";
 import {
   EPOCH,
@@ -140,7 +143,9 @@ describe("a change feed's watermark", () => {
     await Feed(async (reqId) => {
       await Step(reqId, read);
       await Promise.race([
-        Step(reqId, read),
+        WithOptions({ changePollIntervalMs: QUICK_POLL_MS }, () =>
+          Step(reqId, read),
+        ),
         new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
       ]);
       expect(asked[1].params[4]).to.equal(Settled(7));
@@ -160,7 +165,9 @@ describe("a change feed's watermark", () => {
     await Feed(async (reqId) => {
       await Step(reqId, read);
       await Promise.race([
-        Step(reqId, read),
+        WithOptions({ changePollIntervalMs: QUICK_POLL_MS }, () =>
+          Step(reqId, read),
+        ),
         new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
       ]);
       expect(asked[2].params[3]).to.equal("17");
@@ -316,6 +323,70 @@ describe("a quiet change feed", () => {
   });
 });
 
+/** Rejects the polls `fails` names a macrotask later, as a lost connection does, and answers the rest. */
+function Failing(
+  env: FeedEnvironment,
+  fails: (poll: number) => boolean,
+): FeedEnvironment & { polls: () => number } {
+  let polls = 0;
+  return {
+    ...env,
+    read: (sql, params) =>
+      fails(++polls)
+        ? new Promise((_, reject) => {
+            setImmediate(() => reject(new Error("connection lost")));
+          })
+        : env.read(sql, params),
+    polls: () => polls,
+  };
+}
+
+const FULL_EVENT: LoggedEvent = {
+  op: "added",
+  old: ABSENT,
+  new: Side({ _id: "full" }),
+};
+
+describe("a change feed that cannot reach the database", () => {
+  it("does not poll in a tight loop while every poll after a full batch fails", async () => {
+    const { read } = Reader([
+      { scanned_to: "0" },
+      { scanned_to: "1", events: [FULL_EVENT] },
+    ]);
+    const env = Failing(read, (poll) => poll > 2);
+    const options = { changeBatchSize: 1, changePollIntervalMs: 60_000 };
+    await Feed(async (reqId) => {
+      await WithOptions(options, () => Step(reqId, env));
+      const pending = WithOptions(options, () => Step(reqId, env));
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+      expect(env.polls()).to.equal(4);
+      await CloseOneFeed(reqId);
+      expect(await pending).to.deep.equal([]);
+    });
+  });
+
+  it("retries one failed poll after a full batch without waiting for the interval", async () => {
+    const { read } = Reader([
+      { scanned_to: "0" },
+      { scanned_to: "1", events: [FULL_EVENT] },
+      {
+        scanned_to: "2",
+        events: [{ op: "added", old: ABSENT, new: Side({ _id: "after" }) }],
+      },
+    ]);
+    const env = Failing(read, (poll) => poll === 3);
+    const options = { changeBatchSize: 1, changePollIntervalMs: 60_000 };
+    await Feed(async (reqId) => {
+      await WithOptions(options, () => Step(reqId, env));
+      const events = await Promise.race([
+        WithOptions(options, () => Step(reqId, env)),
+        new Promise((resolve) => setTimeout(resolve, SETTLE_MS, "waiting")),
+      ]);
+      expect(events).to.have.nested.property("[0].newValue._id", "after");
+    });
+  });
+});
+
 describe("the three ways a change feed ends", () => {
   it("rejects when the watermark has fallen below what the reaper deleted", async () => {
     const { read } = Reader([{ scanned_to: "5" }, { high_water: "9" }]);
@@ -374,8 +445,17 @@ describe("the three ways a change feed ends", () => {
     const { read } = Reader([{ scanned_to: "0" }, { events: [] }]);
     const reqId = NewReqId();
     const pending = WhileConfigured(() => Step(reqId, read));
-    await CloseAllFeeds();
+    CloseAllFeeds();
     expect(await pending).to.deep.equal([]);
+  });
+
+  it("resolves a read that starts while the pool is ending, where a poll of an ended pool fails and is retried for ever", async () => {
+    const { read } = Reader([{ scanned_to: "0" }, { events: [] }]);
+    let late: unknown[] | undefined;
+    await SettleBeforeDisconnect(async () => {
+      late = await WhileConfigured(() => Step(NewReqId(), read));
+    });
+    expect(late).to.deep.equal([]);
   });
 });
 

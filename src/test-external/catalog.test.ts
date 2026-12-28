@@ -160,6 +160,15 @@ describe("the catalog of an external instance", function () {
     ).to.equal("Display name");
   });
 
+  it("describes a reference from a table to itself once each way, not once per end", async () => {
+    const [staff] = await DescribeRelations(["sales.staff"]);
+    for (const side of [staff.references, staff.referencedBy]) {
+      expect(side.map((reference) => reference.name)).to.deep.equal([
+        "staff_manager_id_fkey",
+      ]);
+    }
+  });
+
   it("marks generated, identity-always and array columns read-only", async () => {
     const [accounts] = await DescribeRelations(["sales.accounts"]);
     const readOnly = accounts.columns

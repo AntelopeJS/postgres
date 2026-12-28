@@ -162,6 +162,61 @@ const CHAINS: Chain[] = [
         .count(),
     answers: { liege: 1, namur: 1, ghent: 1 },
   },
+  {
+    name: "the count of a map of distinct values, two of which map to one",
+    build: (rows) =>
+      rows
+        .distinct("kind")
+        .map((kind) => kind.eq("z"))
+        .count(),
+    answers: { liege: 2, namur: 2, ghent: 1 },
+  },
+  {
+    name: "the sum of a map of distinct values, two of which map to one",
+    build: (rows) =>
+      rows
+        .distinct("value")
+        .map((value) => value.mod(10).add(1))
+        .sum(),
+    answers: { liege: 2, namur: 9, ghent: 7 },
+  },
+  {
+    name: "the sum of a field over distinct documents, two of which hold one value",
+    build: (rows) =>
+      rows
+        .map((row) => ({
+          pair: { ok: row.key("ok"), value: row.key("value") },
+        }))
+        .distinct("pair")
+        .sum("value"),
+    answers: { liege: 50, namur: 7, ghent: 25 },
+  },
+  {
+    name: "a map of distinct values, two of which map to one",
+    build: (rows) => rows.distinct("kind").map((kind) => kind.strlen()),
+    answers: { liege: [1, 1], namur: [1, 1], ghent: [1] },
+  },
+  {
+    name: "the sum of a filter, a distinct, then a map",
+    build: (rows) =>
+      rows
+        .filter((row) => row.key("value").gt(5))
+        .distinct("value")
+        .map((value) => value.mod(10).add(1))
+        .sum(),
+    answers: { liege: 2, namur: 8, ghent: 1 },
+  },
+  {
+    name: "the sum of what a second distinct left of a map",
+    build: (rows) =>
+      rows
+        .distinct("value")
+        .map((value) => ({ rest: value.mod(10) }))
+        .distinct("rest")
+        .map((rest) => rest.mod(5).add(1))
+        .sum(),
+    answers: { liege: 1, namur: 4, ghent: 2 },
+  },
 ];
 
 let schema: Schema<Tables>;

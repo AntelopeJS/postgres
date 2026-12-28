@@ -1,7 +1,12 @@
 import { QuoteIdentifier } from "./sql";
+import { Evicted, WasForgotten } from "./forgotten-cursors";
 import type { ResultRow } from "./query";
 import { GetOptions, type ResolvedOptions } from "../../config";
-import { AcquireClient, RegisterBeforeDisconnect } from "../../connection";
+import {
+  AcquireClient,
+  IsDisconnecting,
+  RegisterBeforeDisconnect,
+} from "../../connection";
 
 const CURSOR_NAME = QuoteIdentifier("antelopejs_cursor");
 const BEGIN = "BEGIN";
@@ -16,7 +21,7 @@ const UNARMED = 0;
 
 /**
  * How many finished cursors keep the reason they finished before the oldest is forgotten.
- * Reaching the bound is ordinary, so {@link ForgottenRange} decides what a read past it is told.
+ * Reaching the bound is ordinary, so {@link WasForgotten} decides what a read past it is told.
  */
 const REMEMBERED_ENDINGS = 1024;
 
@@ -85,6 +90,7 @@ interface OpenCursor {
   readonly decode: RowDecoder;
   isDrained: boolean;
   first?: { rows: ResultRow[] };
+  ended?: Promise<void>;
   timer?: NodeJS.Timeout;
 }
 
@@ -97,22 +103,10 @@ interface CursorState {
   reason?: EndReason;
 }
 
-/**
- * The lowest and highest `reqId` whose ending `REMEMBERED_ENDINGS` has actually dropped.
- * It spans the evicted ids at both ends, so an id inside it is refused rather than re-opened.
- */
-interface ForgottenRange {
-  readonly lowest: number;
-  readonly highest: number;
-}
-
 type EndedAnswer = (reqId: number, state: CursorState) => unknown[];
 
 const cursors = new Map<number, CursorState>();
 const retired: number[] = [];
-
-let forgotten: ForgottenRange | undefined;
-let isSweeping = false;
 
 function Ignore() {}
 
@@ -167,25 +161,6 @@ function PendingReqIds(): number[] {
   return [...cursors.entries()]
     .filter(([, state]) => IsPending(state))
     .map(([reqId]) => reqId);
-}
-
-/** Widens the range of `reqId`s whose ending has been dropped. */
-function Evicted(reqId: number) {
-  forgotten = forgotten
-    ? {
-        lowest: Math.min(forgotten.lowest, reqId),
-        highest: Math.max(forgotten.highest, reqId),
-      }
-    : { lowest: reqId, highest: reqId };
-}
-
-/** A `reqId` the registry no longer holds because its ending was evicted, not because it is new. */
-function WasForgotten(reqId: number): boolean {
-  return (
-    forgotten !== undefined &&
-    reqId >= forgotten.lowest &&
-    reqId <= forgotten.highest
-  );
 }
 
 /** Records an ending and drops the oldest; only a state that holds nothing is ever queued. */
@@ -307,10 +282,8 @@ async function Teardown(
     return;
   }
   ClearReaper(cursor);
-  await Discard(
-    cursor.client,
-    reason === FAILED ? ROLLBACK : CLOSE_AND_ROLLBACK,
-  );
+  await (cursor.ended ??
+    Discard(cursor.client, reason === FAILED ? ROLLBACK : CLOSE_AND_ROLLBACK));
   state.cursor = undefined;
   Forget(reqId);
 }
@@ -419,7 +392,7 @@ async function Advance(
   open: CursorOpener,
   options: ResolvedOptions,
 ): Promise<unknown[]> {
-  if (isSweeping) {
+  if (IsDisconnecting()) {
     await Teardown(reqId, state, CLOSED);
   }
   if (state.reason) {
@@ -436,6 +409,9 @@ async function Advance(
   if (batch.length === EMPTY) {
     await Teardown(reqId, state, EXHAUSTED);
     return batch;
+  }
+  if (cursor.isDrained) {
+    cursor.ended = Discard(cursor.client, CLOSE_AND_ROLLBACK);
   }
   ArmReaper(reqId, state, cursor, options.cursorIdleTimeoutMs);
   return state.isClosing ? Done() : batch;
@@ -462,10 +438,12 @@ async function Advance(
  * forgotten one.
  *
  * A batch shorter than the configured count means the cursor is exhausted, so it is handed over
- * without a further round trip and the read after it tears the cursor down and answers the empty
- * batch. Nothing asks for that: the contract's own suite iterates to completion and never closes,
- * so self-reclaim is the only thing between this adapter and one leaked pool client per iteration.
- * The cursor stays live until that read rather than ending with its last batch, because an ending
+ * without a further round trip, the cursor closes and gives its client back while the consumer
+ * works through it, and the read after it answers the empty batch once the client is back. Nothing
+ * asks for that: the contract's own suite iterates to completion and never closes, so self-reclaim
+ * is the only thing between this adapter and one leaked pool client per iteration, and closing with
+ * the last batch keeps loops that read inside their body from holding the pool between them.
+ * The state stays live until that read rather than ending with its last batch, because an ending
  * is only remembered for `REMEMBERED_ENDINGS` others, and the empty batch is still owed.
  *
  * The idle timeout runs from the read that hands a batch over to the next read, so a consumer has
@@ -524,8 +502,8 @@ export function CloseOneCursor(reqId: number): Promise<void> {
  * A snapshot of the registry is not enough on its own: a read arriving while the sweep runs would
  * register after the snapshot was taken and open a client that nothing then closes, which is
  * `pool.end()` hanging on a client checked out during the very sweep that exists to prevent it. So
- * the sweep latches, every read that starts while it is latched ends its cursor instead of opening
- * one, and the loop runs until nothing is left pending.
+ * every read that starts while {@link IsDisconnecting} ends its cursor instead of opening one, and
+ * the loop runs until nothing is left pending.
  *
  * **Pending, not live.** A state marked ended is still a round trip away from having released,
  * and a sweep that filtered on liveness would step straight over it and end the pool underneath a
@@ -533,15 +511,10 @@ export function CloseOneCursor(reqId: number): Promise<void> {
  * instead of from an untouched cursor.
  */
 export async function CloseAllCursors(): Promise<void> {
-  isSweeping = true;
-  try {
-    let pending = PendingReqIds();
-    while (pending.length > EMPTY) {
-      await Promise.all(pending.map((reqId) => CloseOneCursor(reqId)));
-      pending = PendingReqIds();
-    }
-  } finally {
-    isSweeping = false;
+  let pending = PendingReqIds();
+  while (pending.length > EMPTY) {
+    await Promise.all(pending.map((reqId) => CloseOneCursor(reqId)));
+    pending = PendingReqIds();
   }
 }
 

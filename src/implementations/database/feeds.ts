@@ -23,7 +23,11 @@ import {
   RecordPoll,
   UnreadSql,
 } from "./feed-fence";
-import { Query, RegisterBeforeDisconnect } from "../../connection";
+import {
+  IsDisconnecting,
+  Query,
+  RegisterBeforeDisconnect,
+} from "../../connection";
 import {
   CompileFeed,
   DOC_KEY,
@@ -158,11 +162,13 @@ interface FeedState extends FencedFeed {
   target?: FeedTarget;
   plan?: FeedPlan;
   fenceDueAt: number;
+  polledAt: number;
   epoch?: number;
   buffer: Changes<unknown>[];
   end?: FeedEnd;
   wake?: () => void;
   woken: boolean;
+  failedPolls: number;
   ending: Promise<void>;
   endNow: () => void;
   env: FeedEnvironment;
@@ -186,8 +192,6 @@ const REMEMBERED_ENDINGS = 1024;
 
 const feeds = new Map<number, FeedState>();
 const retired: number[] = [];
-
-let isSweeping = false;
 
 function Ignore() {}
 
@@ -288,8 +292,10 @@ function Registered(reqId: number, env?: FeedEnvironment): FeedState {
     watermark: 0n,
     read: [],
     fenceDueAt: 0,
+    polledAt: Number.NEGATIVE_INFINITY,
     buffer: [],
     woken: false,
+    failedPolls: 0,
     full: false,
     ending,
     endNow,
@@ -337,16 +343,15 @@ function Wake(state: FeedState) {
 }
 
 /** Resolves on a notification for this feed, on the fallback interval, or on the feed ending. */
-function Waited(state: FeedState, options: ResolvedOptions): Promise<void> {
+function Waited(state: FeedState, fallbackMs: number): Promise<void> {
   if (state.woken) {
-    state.woken = false;
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
       state.wake = undefined;
       resolve();
-    }, options.changePollIntervalMs);
+    }, fallbackMs);
     timer.unref();
     state.wake = () => {
       clearTimeout(timer);
@@ -431,6 +436,7 @@ async function Poll(
   if (isFenceDue) {
     state.fenceDueAt = startedAt + options.changePollIntervalMs;
   }
+  state.failedPolls = 0;
 }
 
 function ScannedTo(row: PollRow): bigint | undefined {
@@ -508,7 +514,8 @@ function Ended(end: FeedEnd): unknown[] {
 
 /**
  * Answers the events of one poll, waiting for as long as it takes for at least one, with a
- * transient failure retried not fatal. A poll that delivers anything hands it over at once, never
+ * transient failure retried not fatal: after a full batch the first failure is retried at once, and
+ * a second in a row waits like a quiet poll. A poll that delivers anything hands it over at once, never
  * waiting for `changeBatchSize` events.
  * The poll is raced against the feed's own ending, since `pool.end()` abandons queued acquisitions.
  */
@@ -518,7 +525,7 @@ async function Advance(
   stages: QueryStage[],
   options: ResolvedOptions,
 ): Promise<unknown[]> {
-  if (isSweeping) {
+  if (IsDisconnecting()) {
     Retire(reqId, state, CLOSED);
   }
   for (;;) {
@@ -532,15 +539,26 @@ async function Advance(
       await Open(state, stages);
       continue;
     }
+    const quietMs =
+      state.polledAt + options.changePollIntervalMs - performance.now();
+    if (!state.full && quietMs > 0) {
+      await Waited(state, quietMs);
+      if (state.end) {
+        continue;
+      }
+    }
     state.woken = false;
+    state.polledAt = performance.now();
     await Promise.race([
       Poll(reqId, state, options).catch((err: unknown) => {
         Logger.Warn(POLL_FAILED, err);
+        state.failedPolls++;
       }),
       state.ending,
     ]);
-    if (state.buffer.length === EMPTY && !state.end && !state.full) {
-      await Waited(state, options);
+    const isRetryDue = state.full && state.failedPolls < 2;
+    if (state.buffer.length === EMPTY && !state.end && !isRetryDue) {
+      await Waited(state, options.changePollIntervalMs);
     }
   }
 }
@@ -583,19 +601,13 @@ export function CloseOneFeed(reqId: number): Promise<void> {
  * Ends every feed, and is registered to run before the pool is ended.
  *
  * A feed holds no pool client, so this is not `cursors.ts`' leak sweep — it exists so an abandoned
- * feed's pending read resolves an empty batch instead of being left suspended forever, and so a
- * read starting during the sweep ends rather than opening a connection the teardown will not wait
- * for. Teardown is an ending, not a loss, which is why it resolves rather than rejects.
+ * feed's pending read resolves an empty batch instead of being left suspended forever. A read that
+ * starts later in the teardown ends on {@link IsDisconnecting}. Teardown is an ending, not a loss,
+ * which is why it resolves rather than rejects.
  */
-export async function CloseAllFeeds(): Promise<void> {
-  isSweeping = true;
-  try {
-    for (const [reqId, state] of feeds.entries()) {
-      Retire(reqId, state, CLOSED);
-    }
-    await Promise.resolve();
-  } finally {
-    isSweeping = false;
+export function CloseAllFeeds(): void {
+  for (const [reqId, state] of feeds.entries()) {
+    Retire(reqId, state, CLOSED);
   }
 }
 

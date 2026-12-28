@@ -36,10 +36,10 @@ import {
 const AGE_OVER_25 = '("t0"."age" > ($1::double precision))';
 const AGE_CLAUSE = `(${AGE_OVER_25})`;
 const OFFSET_BOUND =
-  "((CASE WHEN ($1::double precision) IS NOT NULL THEN" +
+  "((CASE WHEN ($1::double precision) < 'NaN' THEN" +
   " LEAST(GREATEST(trunc(($1::double precision)), 0), 2147483647) END)::bigint)";
 const COUNT_BOUND =
-  "((CASE WHEN ($2::double precision) IS NOT NULL THEN" +
+  "((CASE WHEN ($2::double precision) < 'NaN' THEN" +
   " LEAST(GREATEST(trunc(($2::double precision)), 0), 2147483647) END)::bigint)";
 const SINGLE_ROW = "((1)::bigint)";
 
@@ -178,7 +178,7 @@ describe("the row bounds slice and nth emit", () => {
 
   it("leaves an unreadable bound NULL, which reads as no bound rather than none", () => {
     const limit = Apply(Root().slice(0, 2)).relation.limit;
-    expect(limit).to.contain("CASE WHEN ($2::double precision) IS NOT NULL");
+    expect(limit).to.contain("CASE WHEN ($2::double precision) < 'NaN'");
     expect(limit).to.not.contain("GREATEST(($2::double precision), 0)");
   });
 });

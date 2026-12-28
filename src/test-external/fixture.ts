@@ -142,6 +142,10 @@ export const FIXTURE: readonly string[] = [
       1 + (g % 20000), CASE WHEN g % 4 = 0 THEN 900000 + g ELSE 1 + g END,
       date '2025-01-01' + (g % 400)
     FROM generate_series(1, 1000) g`,
+  "CREATE TABLE sales.far_dates (day date PRIMARY KEY, kind text NOT NULL)",
+  `INSERT INTO sales.far_dates VALUES
+    ('2024-01-01', 'a'), ('2025-06-01', 'a'), ('2026-03-01', 'b'), ('12024-01-01', 'b'),
+    ('500000-01-01', 'b')`,
   "CREATE TABLE sales.tallies (id int PRIMARY KEY, label text NOT NULL)",
   `INSERT INTO sales.tallies
     SELECT g, CASE WHEN g <= 4 THEN 'four' WHEN g <= 9 THEN 'five' ELSE 'many' END
@@ -161,6 +165,7 @@ export const FIXTURE: readonly string[] = [
     FROM generate_series(1, 19) g`,
   "CREATE TABLE sales.snowflakes (id int PRIMARY KEY, ref bigint NOT NULL)",
   "INSERT INTO sales.snowflakes SELECT g, 1500000000000000000 + g FROM generate_series(1, 5) g",
+  "CREATE TABLE sales.staff (id int PRIMARY KEY, manager_id int REFERENCES sales.staff (id))",
   "ANALYZE",
   `CREATE TABLE sales.big_events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, kind text NOT NULL, at timestamptz NOT NULL

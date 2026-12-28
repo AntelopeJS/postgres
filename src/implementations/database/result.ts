@@ -45,6 +45,13 @@ function ReviveTimestamp(value: RowValue): RowValue {
   return Number.isNaN(date.getTime()) ? value : date;
 }
 
+/** The numbers json has no spelling for, which `to_jsonb` answers as text. */
+const UNSPELLED_NUMBERS = new Map<RowValue, number>([
+  ["NaN", Number.NaN],
+  ["Infinity", Infinity],
+  ["-Infinity", -Infinity],
+]);
+
 export function ReviveValue(value: RowValue, type: SqlType): RowValue {
   if (value === null || value === undefined) {
     return value;
@@ -52,6 +59,8 @@ export function ReviveValue(value: RowValue, type: SqlType): RowValue {
   switch (type.kind) {
     case "timestamp":
       return ReviveTimestamp(value);
+    case "float":
+      return UNSPELLED_NUMBERS.get(value) ?? value;
     case "array":
       return Array.isArray(value)
         ? value.map((item) => ReviveValue(item, type.elem))

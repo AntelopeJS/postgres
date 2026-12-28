@@ -288,7 +288,7 @@ describe("the cursor registry", () => {
     };
     const openHeld = Requesting(held, [Rows(1, 2, 3), Rows(4, 5, 6)]);
     expect(await Read(heldId, openHeld)).to.deep.equal([1, 2, 3]);
-    await CloseAllCursors();
+    await SettleBeforeDisconnect(() => Promise.resolve());
     if (!late) {
       throw new Error(NEVER_ARRIVED);
     }
@@ -300,12 +300,22 @@ describe("the cursor registry", () => {
     expect(held.releases).to.equal(1);
   });
 
+  it("opens nothing for a read that arrives while the pool is ending, where a client taken then keeps it from ending", async () => {
+    const log = Recorder();
+    let late: unknown[] | undefined;
+    await SettleBeforeDisconnect(async () => {
+      late = await Read(NextReqId(), Requesting(log, [Rows(1, 2, 3)]));
+    });
+    expect(late).to.deep.equal([]);
+    expect(log.acquires).to.equal(0);
+  });
+
   it("counts a cursor whose teardown is still on the wire as checked out", async () => {
     const log = Recorder();
     const reqId = NextReqId();
     const open = Requesting(log, [Rows(1)]);
-    expect(await Read(reqId, open)).to.deep.equal([1]);
     log.holdsStatement = CLOSE_AND_ROLLBACK;
+    expect(await Read(reqId, open)).to.deep.equal([1]);
     const ending = Read(reqId, open);
     const resume = await WhenHeld(log);
     expect(CountOpenCursors()).to.equal(baseline + 1);
@@ -320,8 +330,8 @@ describe("the cursor registry", () => {
     const log = Recorder();
     const reqId = NextReqId();
     const open = Requesting(log, [Rows(1)]);
-    expect(await Read(reqId, open)).to.deep.equal([1]);
     log.holdsStatement = CLOSE_AND_ROLLBACK;
+    expect(await Read(reqId, open)).to.deep.equal([1]);
     const ending = Read(reqId, open);
     const resume = await WhenHeld(log);
     let isSwept = false;
@@ -384,8 +394,8 @@ describe("the cursor registry", () => {
     const log = Recorder();
     const reqId = NextReqId();
     const open = Requesting(log, [Rows(1)]);
-    expect(await Read(reqId, open)).to.deep.equal([1]);
     log.holdsStatement = CLOSE_AND_ROLLBACK;
+    expect(await Read(reqId, open)).to.deep.equal([1]);
     const ending = Read(reqId, open);
     const resume = await WhenHeld(log);
     let checkedOutAtEnd = NOT_OBSERVED;
@@ -402,6 +412,46 @@ describe("the cursor registry", () => {
     expect(checkedOutAtEnd).to.equal(0);
     expect(releasesAtEnd).to.equal(1);
     expect(await ending).to.deep.equal([]);
+  });
+
+  it("starts giving the client back with the last batch and answers the empty batch once it is back, where answering it first breaks 'the driver has released it'", async () => {
+    const log = Recorder();
+    const reqId = NextReqId();
+    const open = Requesting(log, [Rows(1)]);
+    log.holdsStatement = CLOSE_AND_ROLLBACK;
+    expect(await Read(reqId, open)).to.deep.equal([1]);
+    const resume = await WhenHeld(log);
+    let answer: unknown[] | undefined;
+    const ending = Read(reqId, open).then((batch) => {
+      answer = batch;
+    });
+    await Settle();
+    expect(answer).to.equal(undefined);
+    resume();
+    await ending;
+    expect(answer).to.deep.equal([]);
+    expect(log.releases).to.equal(1);
+  });
+
+  it("does not resolve the sweep while the end begun with the last batch is on the wire, where an end nothing tracks ends the pool under its client", async () => {
+    const log = Recorder();
+    const reqId = NextReqId();
+    const open = Requesting(log, [Rows(1)]);
+    log.holdsStatement = CLOSE_AND_ROLLBACK;
+    expect(await Read(reqId, open)).to.deep.equal([1]);
+    const resume = await WhenHeld(log);
+    let isSwept = false;
+    const sweeping = CloseAllCursors().then(() => {
+      isSwept = true;
+    });
+    await Settle();
+    expect(isSwept).to.equal(false);
+    expect(CountOpenCursors()).to.equal(baseline + 1);
+    resume();
+    await sweeping;
+    expect(log.releases).to.equal(1);
+    expect(Count(log, CLOSE_AND_ROLLBACK)).to.equal(1);
+    expect(await Read(reqId, open)).to.deep.equal([]);
   });
 });
 
