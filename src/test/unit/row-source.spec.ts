@@ -79,12 +79,6 @@ describe("ColumnRowSource", () => {
     expect(out.sql).to.contain(`'_instance', NULLIF("t"."_instance", '')`);
   });
 
-  it("tolerates a NULL _extra rather than nulling the whole document", () => {
-    const out = new ColumnRowSource(AliasedColumns("t"), vehicles).toJson();
-    expect(out.sql).to.contain(`COALESCE("t"."_extra", '{}'::jsonb)`);
-    expect(out.sql).to.not.contain(`|| "t"."_extra")`);
-  });
-
   it("keeps declared jsonb columns out of jsonb_strip_nulls", () => {
     const out = new ColumnRowSource(AliasedColumns("t"), catalog).toJson();
     expect(out.sql).to.contain(

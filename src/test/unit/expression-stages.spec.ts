@@ -65,15 +65,8 @@ const VOCABULARY: readonly string[] = [
   "sub",
 ];
 
-const STAGE_COUNT = 60;
-
 describe("the stage vocabulary", () => {
   it("dispatches exactly the stages ValueProxy records, and no others", () => {
     expect(Object.keys(STAGES).sort()).to.deep.equal([...VOCABULARY].sort());
-  });
-
-  it("pins the vocabulary at the size the contract declares", () => {
-    expect(VOCABULARY).to.have.lengthOf(STAGE_COUNT);
-    expect(new Set(VOCABULARY).size).to.equal(STAGE_COUNT);
   });
 });

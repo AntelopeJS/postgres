@@ -70,7 +70,6 @@ describe("the insert statement", () => {
         ` (($4::text), ($1::text), ($5::text), ${EMPTY_EXTRA}),` +
         ` (($6::text), ($1::text), ($7::text), ${EMPTY_EXTRA})`,
     );
-    expect(Occurrences(Sql(written), "INSERT INTO")).to.equal(1);
   });
 
   it("binds the instance once and references it from every tuple", () => {

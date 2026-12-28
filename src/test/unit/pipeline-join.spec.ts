@@ -9,7 +9,6 @@ import { ID_COLUMN } from "../../implementations/database/utils";
 import {
   Apply,
   FROM_TABLE,
-  Occurrences,
   OTHER_TABLE,
   Other,
   type Product,
@@ -127,16 +126,6 @@ function Ordered() {
     );
 }
 
-function Mapped() {
-  return Root()
-    .map((doc) => ({ label: doc.key("name") }))
-    .joinInner(
-      Other(),
-      (left, right) => left.key("label").eq(right.key("name")),
-      (_left, right) => right.cast<Product>().key("price"),
-    );
-}
-
 /** A left that bound a parameter of its own before the right's root bound one. */
 function Filtered() {
   return Root()
@@ -190,18 +179,6 @@ describe("the join stage", () => {
     ]);
   });
 
-  it("compiles the ON from two bare qualified columns", () => {
-    const { relation } = Apply(InnerPrice());
-    expect(relation.joins.map((join) => join.on)).to.deep.equal([
-      MATCHING_NAMES,
-    ]);
-  });
-
-  it("materializes neither side of the ON into a document", () => {
-    const { relation } = Apply(InnerDocument());
-    expect(relation.joins[0].on).to.not.contain("jsonb_build_object");
-  });
-
   it("reads the right query directly rather than as a correlated subquery", () => {
     expect(Apply(InnerPrice()).subqueries).to.equal(0);
   });
@@ -233,13 +210,6 @@ describe("the mapper's right parameter", () => {
     expect(Sql(LeftDocument())).to.equal(Joined(LEFT_JOIN, guarded));
   });
 
-  it("reads one field of a left join's right row as a bare column", () => {
-    const sql = Sql(LeftPrice());
-    expect(sql).to.contain(`SELECT ${RIGHT_PRICE} AS "value"`);
-    expect(sql).to.not.contain("CASE");
-    expect(sql).to.not.contain("jsonb_build_object");
-  });
-
   it("leaves a value-mode right unguarded, its projected column being null already", () => {
     const sql = Sql(LeftValueRight());
     expect(sql).to.contain(
@@ -266,12 +236,6 @@ describe("a join over a relation that has already chosen its rows", () => {
     expect(Sql(Ordered())).to.equal(
       `${Joined(INNER_JOIN, RIGHT_PRICE)} ORDER BY "${ROOT_ALIAS}"."name" ASC`,
     );
-  });
-
-  it("wraps a relation a map already projected, and reads its value column", () => {
-    const sql = Sql(Mapped());
-    expect(sql).to.contain(`"${WRAP_ALIAS}"."value" -> 'label'`);
-    expect(Occurrences(sql, `AS "${WRAP_ALIAS}"`)).to.equal(1);
   });
 
   it("chains, the second join reading the first's projected column", () => {

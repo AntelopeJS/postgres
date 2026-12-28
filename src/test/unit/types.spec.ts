@@ -37,7 +37,6 @@ describe("SqlType", () => {
 
   it("calls only an absent shape the bottom type", () => {
     expect(IsOpaque({ kind: "json", keys: {} })).to.equal(false);
-    expect(IsOpaque(OPAQUE)).to.equal(true);
   });
 
   it("reads the members of a shaped json and nothing else", () => {

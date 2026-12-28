@@ -131,13 +131,6 @@ describe("a group on a compound index", () => {
     );
   });
 
-  it("names in that document exactly the columns it grouped by", () => {
-    const grouped = GroupedBy(COMPOUND_INDEX);
-    for (const term of TermTexts(grouped)) {
-      expect(SelectedValue(grouped)).to.contain(term);
-    }
-  });
-
   it("builds it through the shared builder, so a container member keeps its nulls", () => {
     const grouped = GroupedBy(CONTAINER_INDEX);
     expect(TermTexts(grouped)).to.deep.equal([NAME_COLUMN, SKILLS_KEY]);

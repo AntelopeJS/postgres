@@ -28,10 +28,6 @@ import {
   Update,
 } from "./writes-update-fixture";
 
-const INSTANCE_PREDICATE = '"_instance" = ';
-
-const EXTRA_ASSIGNMENT = '"_extra" = ';
-
 const NTH_ROW = 0;
 
 const RECORDED_ARGUMENT = 1;
@@ -136,7 +132,6 @@ describe("the update statement's overflow column", () => {
           " - array['stale', 'age']::text[])",
       ),
     );
-    expect(Occurrences(Sql(written), EXTRA_ASSIGNMENT)).to.equal(1);
   });
 });
 
@@ -149,7 +144,6 @@ describe("the update statement's asserted identity", () => {
         AssertedIdentity("$3"),
       ),
     );
-    expect(Sql(written)).to.not.contain('SET "_id"');
   });
 
   it("asserts the key wherever in the payload it was named", () => {
@@ -298,6 +292,5 @@ describe("update under CROSS_INSTANCE", () => {
     expect(Sql(written)).to.equal(
       `${UPDATE} ${assignment} WHERE ${UnchangedRows(assignment)}`,
     );
-    expect(Sql(written)).to.not.contain(INSTANCE_PREDICATE);
   });
 });

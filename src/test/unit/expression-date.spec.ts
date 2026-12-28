@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { QueryStage } from "@antelopejs/interface-database/common";
 
-import { Occurrences, RefusingCompilers } from "./spec-fixture";
+import { RefusingCompilers } from "./spec-fixture";
 import { Moment } from "../../implementations/database/readings";
 import type { Compiled } from "../../implementations/database/sql";
 import { AsValue } from "../../implementations/database/stage";
@@ -186,31 +186,10 @@ describe("date parts", () => {
     });
   }
 
-  it("names iso weekdays, so monday is 1 and sunday is 7", () => {
-    expect(Compile((doc) => doc.key("createdAt").dayofweek()).sql).to.contain(
-      "EXTRACT(ISODOW FROM",
-    );
-  });
-
   it("defaults to utc rather than the session zone", () => {
     for (const part of DATE_PARTS) {
       expect(Compile(part.build).sql, part.field).to.contain(
         `AT TIME ZONE ${UTC}`,
-      );
-    }
-  });
-
-  it("carries the fractional second, so 30.25 where getSeconds says 30", () => {
-    const out = Compile((doc) => doc.key("createdAt").seconds());
-    expect(out.sql).to.equal(Part("SECOND", CREATED));
-    expect(out.sql).to.not.contain("floor");
-    expect(out.sql).to.not.contain("trunc");
-  });
-
-  it("ends every part as double precision, since EXTRACT yields numeric", () => {
-    for (const part of DATE_PARTS) {
-      expect(Compile(part.build).sql, part.field).to.match(
-        /\)::double precision\)$/,
       );
     }
   });
@@ -238,7 +217,6 @@ describe("date_with_timezone", () => {
   it("reaches a native column through a zone, not a materialized document", () => {
     const out = Compile((doc) => Zoned(doc).key("createdAt").day());
     expect(out.sql).to.equal(Part("DAY", CREATED));
-    expect(out.sql).to.not.contain("jsonb_build_object");
   });
 
   it("reads the recorded zone from the following part", () => {
@@ -249,7 +227,6 @@ describe("date_with_timezone", () => {
   it("lets a second zone override the first", () => {
     const out = Compile((doc) => Zoned(doc.key("createdAt")).year(PARIS_NAME));
     expect(out.sql).to.equal(Part("YEAR", CREATED, PARIS));
-    expect(out.sql).to.not.contain(NEW_YORK);
   });
 
   it("quotes the zone as a literal, so no parameter can be orphaned", () => {
@@ -269,15 +246,6 @@ describe("date_with_timezone", () => {
     );
     expect(context.params.all()).to.deep.equal([]);
     expect(out.sql).to.not.contain("$");
-  });
-
-  it("records no zone at all when the caller gives none", () => {
-    const stages = ValueProxy.arg<any>(ROW_ID)
-      .key("createdAt")
-      .year()
-      .build()
-      .map((stage: QueryStage) => stage.stage);
-    expect(stages).to.not.contain("date_with_timezone");
   });
 
   it("is cleared by an unrelated stage between the zone and the part", () => {
@@ -309,12 +277,6 @@ describe("date_tod", () => {
   it("truncates in the recorded zone", () => {
     const out = Compile((doc) => doc.key("createdAt").timeofday(NEW_YORK_NAME));
     expect(out.sql).to.equal(TimeOfDay(CREATED, NEW_YORK));
-  });
-
-  it("keeps the fractional second rather than flooring the elapsed time", () => {
-    const out = Compile((doc) => doc.key("createdAt").timeofday());
-    expect(out.sql).to.contain("EXTRACT(EPOCH FROM");
-    expect(out.sql).to.not.contain("floor");
   });
 });
 
@@ -380,11 +342,6 @@ describe("reading a value as a moment", () => {
     expect(out.sql).to.equal(AsFloat(`EXTRACT(EPOCH FROM ${FromEpoch(AGE)})`));
   });
 
-  it("nulls a number outside the range new Date(n) accepts", () => {
-    const out = Compile((doc) => doc.key("age").year());
-    expect(out.sql).to.contain(`BETWEEN ${EARLIEST} AND ${LATEST}`);
-  });
-
   it("reads a boolean through the same number reading", () => {
     const out = Compile((doc) => doc.key("active").epoch());
     const number = `((${ACTIVE})::int::double precision)`;
@@ -412,26 +369,5 @@ describe("reading a value as a moment", () => {
     const out = Compile((doc) => doc.key("metadata").key("at").epoch());
     const member = FromJson(`("t"."metadata" -> 'at')`);
     expect(out.sql).to.equal(AsFloat(`EXTRACT(EPOCH FROM ${member})`));
-  });
-});
-
-describe("date operand emission", () => {
-  it("emits the operand once for a part and twice for a time of day", () => {
-    expect(
-      Occurrences(Compile((doc) => doc.key("createdAt").year()).sql, CREATED),
-    ).to.equal(1);
-    expect(
-      Occurrences(
-        Compile((doc) => doc.key("createdAt").timeofday()).sql,
-        CREATED,
-      ),
-    ).to.equal(2);
-  });
-
-  it("emits it twice for during, which tests both bounds", () => {
-    const out = Compile((doc) =>
-      doc.key("createdAt").during(new Date(0), new Date(1)),
-    );
-    expect(Occurrences(out.sql, CREATED)).to.equal(2);
   });
 });

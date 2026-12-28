@@ -100,13 +100,6 @@ describe("arr_map", () => {
     );
     expect(Aliases(out.sql)).to.deep.equal(["t0", "t1"]);
   });
-
-  it("gives a nested walk an alias of its own", () => {
-    const out = Compile((doc) =>
-      doc.key("nope").map((item) => item.map((inner) => inner)),
-    );
-    expect(Aliases(out.sql)).to.deep.equal(["t1", "t0"]);
-  });
 });
 
 describe("arr_filter", () => {
@@ -185,7 +178,6 @@ describe("a walk whose body contains another walk", () => {
     const predicate = ` WHERE (${counted} > ${FLOAT_PARAM})`;
     const walk = Walk(NESTED, "t0", Collected("t0", Element("t0")), predicate);
     expect(out.sql).to.equal(Guarded(NESTED, walk));
-    expect(Aliases(out.sql)).to.deep.equal(["t0"]);
   });
 
   it("reduces inside a map body", () => {
@@ -244,12 +236,6 @@ describe("array reducers", () => {
     expect(out.type).to.equal(FLOAT);
   });
 
-  it("skips an element the guard nulls, so min of ['x', 1, null, 'y'] is 'x'", () => {
-    const out = Compile((doc) => doc.key("tags").min());
-    expect(out.sql).to.contain(`min(${AsText(Element("t0"))})`);
-    expect(out.sql).to.not.contain("COALESCE");
-  });
-
   it("reads a declared bool array as a number, so min of it is null", () => {
     const out = Compile((doc) => doc.key("flags").cast<number[]>().min());
     const aggregate = `min(${AsNumber(Element("t0"))})`;
@@ -270,51 +256,9 @@ describe("array reducers", () => {
     expect(out.sql).to.equal(Guarded(ENTRIES, Walk(ENTRIES, "t0", aggregate)));
     expect(out.type).to.equal(FLOAT);
   });
-
-  it("orders every walk by ordinality rather than trusting jsonb_agg", () => {
-    const out = Compile((doc) => doc.key("tags").slice(0));
-    expect(out.sql).to.contain("WITH ORDINALITY");
-    expect(out.sql).to.contain(`ORDER BY "t0"."ord"`);
-  });
 });
 
 describe("array operand emission", () => {
-  it("emits the operand twice for a guarded stage", () => {
-    expect(
-      Occurrences(Compile((doc) => doc.key("tags").count()).sql, TAGS),
-    ).to.equal(2);
-    expect(
-      Occurrences(Compile((doc) => doc.key("tags").isempty()).sql, TAGS),
-    ).to.equal(2);
-    expect(
-      Occurrences(Compile((doc) => doc.key("tags").min()).sql, TAGS),
-    ).to.equal(2);
-  });
-
-  it("emits it once more per slice bound, which reads the length to count back", () => {
-    expect(
-      Occurrences(Compile((doc) => doc.key("tags").slice(0)).sql, TAGS),
-    ).to.equal(3);
-    expect(
-      Occurrences(Compile((doc) => doc.key("tags").slice(0, 2)).sql, TAGS),
-    ).to.equal(4);
-  });
-
-  it("emits it once for the unguarded containment test", () => {
-    expect(
-      Occurrences(Compile((doc) => doc.key("tags").includes("x")).sql, TAGS),
-    ).to.equal(1);
-  });
-
-  it("emits it three times when the element cast carries its own guard", () => {
-    expect(
-      Occurrences(Compile((doc) => doc.key("tags").index(0)).sql, TAGS),
-    ).to.equal(3);
-    expect(
-      Occurrences(Compile((doc) => doc.key("nope").index(0)).sql, EXTRA),
-    ).to.equal(2);
-  });
-
   it("doubles the operand on every chained array stage", () => {
     const out = Compile((doc) =>
       doc

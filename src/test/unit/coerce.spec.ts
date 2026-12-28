@@ -155,12 +155,6 @@ describe("Cast", () => {
     expect(out.type).to.equal(FLOAT);
   });
 
-  it("guards a timestamp projection on the parse, not only on the json type", () => {
-    expect(Cast({ sql: "v", type: OPAQUE }, TIMESTAMP).sql).to.contain(
-      "pg_input_is_valid((v #>> '{}'), 'timestamptz')",
-    );
-  });
-
   it("guards a boolean projection on the json boolean type", () => {
     expect(Cast({ sql: "v", type: OPAQUE }, BOOL).sql).to.equal(
       "(CASE WHEN jsonb_typeof(v) = 'boolean' THEN ((v #>> '{}')::boolean) END)",

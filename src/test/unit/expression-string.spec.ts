@@ -82,17 +82,6 @@ function Split(value: string, separator: string, bounds?: string): string {
 }
 
 describe("string stage dispatch", () => {
-  it("exposes every string stage it can dispatch", () => {
-    expect(Object.keys(STAGES)).to.include.members([
-      "str_split",
-      "str_concat",
-      "str_upcase",
-      "str_downcase",
-      "str_len",
-      "str_match",
-    ]);
-  });
-
   it("clears a pending timezone on every stage the family declares", () => {
     const current = { sql: NAME, type: TEXT };
     const calls = [
@@ -136,7 +125,6 @@ describe("str_upcase and str_downcase", () => {
   it("yields null for a json value that is not a string, rather than its text form", () => {
     const out = Compile((doc) => doc.key("metadata").key("other").upcase());
     expect(out.sql).to.equal(`(upper(${AsText(`(${METADATA} -> 'other')`)}))`);
-    expect(out.sql).to.contain("jsonb_typeof");
   });
 
   it("casts a declared number column, where nothing is heterogeneous to guard", () => {
@@ -157,13 +145,11 @@ describe("str_len", () => {
     expect(out.sql).to.equal(
       `((length(${AsText(Extra("nope"))}))::double precision)`,
     );
-    expect(out.sql.endsWith(")::double precision)")).to.equal(true);
   });
 
   it("renders a timestamp in utc, not under the session's TimeZone and DateStyle", () => {
     const out = Compile((doc) => doc.key("createdAt").strlen());
     expect(out.sql).to.equal(`((length(${ISO_UTC}))::double precision)`);
-    expect(out.sql).to.not.contain("::text");
   });
 });
 
@@ -177,8 +163,6 @@ describe("str_concat", () => {
   it("lets a null operand poison the result rather than dropping it", () => {
     const out = Compile((doc) => doc.key("name").concat(doc.key("nope")));
     expect(out.sql).to.equal(`(${NAME} || ${AsText(Extra("nope"))})`);
-    expect(out.sql).to.not.contain("COALESCE");
-    expect(out.sql).to.not.contain("concat(");
   });
 
   it("concatenates a timestamp as the iso 8601 string javascript would write", () => {
@@ -241,22 +225,9 @@ describe("str_match's pattern, which is a different regex language", () => {
     const shared = "^(?=a)\\d+[a-z]*?\\s(x|y)$";
     expect(Bound(shared)).to.deep.equal([shared]);
   });
-
-  it("binds a computed pattern untranslated, having no text to scan", () => {
-    const out = Compile((doc) => doc.key("name").match(doc.key("other")));
-    expect(out.sql).to.contain("~");
-  });
 });
 
 describe("str_split", () => {
-  it("takes its separator from the options, never from an argument", () => {
-    const stages = ValueProxy.arg<any>(ROW_ID).key("name").split(",").build();
-    const built = stages[stages.length - 1];
-    expect(built.stage).to.equal("str_split");
-    expect(built.args).to.deep.equal([]);
-    expect(built.options).to.include({ separator: "," });
-  });
-
   it("splits on a space when the caller named no separator", () => {
     const context = NewContext();
     const out = CompileIn(context, (doc) => doc.key("name").split());

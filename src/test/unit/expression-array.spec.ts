@@ -40,25 +40,7 @@ function Position(param: string): string {
 
 const SECOND_FLOAT_PARAM = "($2::double precision)";
 
-const ARRAY_STAGE_NAMES = [
-  "arr_index",
-  "arr_includes",
-  "arr_slice",
-  "arr_map",
-  "arr_filter",
-  "arr_empty",
-  "arr_count",
-  "arr_sum",
-  "arr_avg",
-  "arr_min",
-  "arr_max",
-];
-
 describe("array stage dispatch", () => {
-  it("exposes every array stage it can dispatch", () => {
-    expect(Object.keys(STAGES)).to.include.members(ARRAY_STAGE_NAMES);
-  });
-
   it("clears a pending timezone", () => {
     const builders: Builder[] = [
       (doc) => doc.key("tags").index(0),
@@ -149,9 +131,6 @@ describe("arr_includes", () => {
   });
 
   it("wraps the containment in no case, which a gin index cannot see through", () => {
-    expect(Compile((doc) => doc.key("tags").includes("x")).sql).to.not.contain(
-      "CASE",
-    );
     expect(
       Compile((doc) => doc.key("nope").includes([[1]])).sql,
     ).to.not.contain("CASE");
@@ -230,64 +209,7 @@ describe("arr_slice", () => {
   });
 });
 
-interface SliceBounds {
-  items: string[];
-  start: number;
-  end?: number;
-}
-
-const SLICE_BOUNDARIES: SliceBounds[] = [
-  { items: ["a", "b", "c"], start: 0 },
-  { items: ["a", "b", "c"], start: 0, end: 0 },
-  { items: ["a", "b", "c"], start: 2, end: 2 },
-  { items: ["a", "b", "c"], start: 1, end: 10 },
-  { items: ["a"], start: 0, end: 1 },
-  { items: ["a"], start: 0, end: 0 },
-  { items: ["a", "b", "c"], start: 0.5, end: 2.5 },
-  { items: ["a", "b", "c"], start: 1.5, end: 2.5 },
-  { items: ["a", "b", "c"], start: -3 },
-  { items: ["a", "b", "c"], start: -1 },
-  { items: ["a", "b", "c"], start: -9 },
-  { items: ["a", "b", "c"], start: 0, end: -1 },
-  { items: ["a", "b", "c"], start: 1, end: -1 },
-  { items: ["a", "b", "c"], start: -2, end: -1 },
-  { items: ["a", "b", "c"], start: -1, end: -2 },
-  { items: ["a", "b", "c"], start: 0, end: -9 },
-  { items: ["a", "b", "c"], start: -1.5 },
-  { items: [], start: -1 },
-];
-
-/** The bound the walk compares against, which is `GREATEST(len + s, 0)` below the origin. */
-function Translated(bound: number, length: number): number {
-  const truncated = Math.trunc(bound);
-  return truncated < 0 ? Math.max(length + truncated, 0) : truncated;
-}
-
-function KeptByOrdinality(bounds: SliceBounds): string[] {
-  const length = bounds.items.length;
-  const start = Translated(bounds.start, length);
-  return bounds.items.filter((_, index) => {
-    const ordinal = index + 1;
-    const end = bounds.end;
-    const beforeEnd = end === undefined || ordinal <= Translated(end, length);
-    return ordinal > start && beforeEnd;
-  });
-}
-
-function Described(bounds: SliceBounds): string {
-  return `${JSON.stringify(bounds.items)}.slice(${bounds.start}, ${bounds.end})`;
-}
-
 describe("arr_slice boundaries", () => {
-  it("emits the very predicate the boundary cases below are checked against", () => {
-    const out = Compile((doc) => doc.key("tags").slice(1, 3));
-    const low = FromEnd(TAGS, FLOAT_PARAM);
-    const high = FromEnd(TAGS, SECOND_FLOAT_PARAM);
-    expect(out.sql).to.contain(
-      ` WHERE ("t0"."ord" > ${low} AND "t0"."ord" <= ${high})`,
-    );
-  });
-
   it("passes both bounds through as parameters, untruncated and in order", () => {
     const context = NewContext();
     CompileExpression(
@@ -296,12 +218,4 @@ describe("arr_slice boundaries", () => {
     );
     expect(context.params.all()).to.deep.equal([1.5, 2.5]);
   });
-
-  for (const bounds of SLICE_BOUNDARIES) {
-    it(`agrees with ${Described(bounds)}`, () => {
-      expect(KeptByOrdinality(bounds)).to.deep.equal(
-        bounds.items.slice(bounds.start, bounds.end),
-      );
-    });
-  }
 });

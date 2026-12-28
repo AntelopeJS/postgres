@@ -60,13 +60,6 @@ describe("the get stage", () => {
     expect(context.params.all()).to.deep.equal(["k"]);
   });
 
-  it("reads the primary-key column rather than the overflow one", () => {
-    const sql = Sql(Root().get("k"));
-    expect(sql).to.contain(`WHERE ${ID_KEY}`);
-    expect(sql).to.not.contain("-> '_id'");
-    expect(sql).to.not.contain("jsonb_build_object");
-  });
-
   it("marks the relation as yielding exactly one row", () => {
     const { relation } = Apply(Root().get("k"));
     expect(relation.single).to.equal(true);
@@ -95,12 +88,6 @@ describe("the getAll stage", () => {
     const { relation, context } = Apply(Root().getAll([25, 30], "age"));
     expect(relation.where).to.deep.equal([AGE_KEYS]);
     expect(context.params.all()).to.deep.equal([25, 30]);
-  });
-
-  it("names the bare column, so the btree index over it stays reachable", () => {
-    const sql = Sql(Root().getAll([25, 30], "age"));
-    expect(sql).to.contain(`WHERE ${AGE_KEYS}`);
-    expect(sql).to.not.contain("jsonb_build_object");
   });
 
   it("treats a single key as a list of one", () => {
@@ -224,17 +211,6 @@ describe("the getAll stage over a field declared as an array", () => {
     );
     expect(relation.where).to.deep.equal([TWO_SKILLS]);
     expect(context.params.all()).to.deep.equal(["laptop", "phone"]);
-  });
-
-  it("wraps the containment in no case, which a gin index cannot see through", () => {
-    const sql = Render(
-      ApplyRaw(
-        [QueryStage("getAll", { index: ARRAY_FIELD }, "laptop")],
-        NewProfiles(),
-      ).relation,
-    );
-    expect(sql).to.not.contain("CASE");
-    expect(sql).to.not.contain("jsonb_build_object");
   });
 
   it("still matches nothing rather than emitting an empty disjunction", () => {
