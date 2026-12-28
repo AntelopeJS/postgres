@@ -117,6 +117,22 @@ describe("a query over an indexed column", () => {
     expect(nodes).to.not.include("Seq Scan");
   });
 
+  it("finds the rows whose column with a default of null equals a value through the index", async () => {
+    const nodes = await PlanNodes(
+      People().filter((doc) => doc.key("name").default(null).eq("name-001")),
+    );
+    expect(nodes.join()).to.match(/Index/);
+    expect(nodes).to.not.include("Seq Scan");
+  });
+
+  it("finds the rows whose key read with a default of null equals a value through the index", async () => {
+    const nodes = await PlanNodes(
+      People().filter((doc) => doc.key("name", null).eq("name-001")),
+    );
+    expect(nodes.join()).to.match(/Index/);
+    expect(nodes).to.not.include("Seq Scan");
+  });
+
   it("groups a mapped record on its columns, not on a document built for each row", async () => {
     const nodes = await PlanNodes(
       People()
