@@ -148,8 +148,6 @@ describe("the update statement's mapper, whose body is a document", () => {
     expect(Sql(written)).to.equal(
       Changes(`"age" = ("t0"."age" + ($2::double precision)), ${Drops("age")}`),
     );
-    expect(Sql(written)).to.not.contain("jsonb_build_object");
-    expect(Sql(written)).to.not.contain('"_extra" ->');
   });
 
   it("splits the body's keys into columns exactly as a document payload does", () => {

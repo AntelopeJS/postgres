@@ -108,9 +108,6 @@ describe("SplitPayload over declared fields", () => {
   it("reads a text value as the column's type rather than casting it", () => {
     const applied = Split(ClassifyMember({ price: "3000" }));
     expect(Fragments(applied)).to.deep.equal([AsNumber("$1")]);
-    expect(Fragments(applied)[0]).to.not.equal(
-      "(($1::text)::double precision)",
-    );
   });
 
   it("reads an expression's result as the column's type, not as the type it produced", () => {

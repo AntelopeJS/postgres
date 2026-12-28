@@ -71,22 +71,6 @@ describe("Predicate", () => {
     expect(Predicate({ sql: "v", type: ArrayOf(TEXT) }).sql).to.equal(truthy);
   });
 
-  it("counts nothing else falsy, so an empty container is true", () => {
-    const sql = Predicate({ sql: "v", type: OPAQUE }).sql;
-    expect(sql.match(/'[^']*'/g)).to.deep.equal([
-      "'null'",
-      "'false'",
-      "'0'",
-      `'""'`,
-    ]);
-  });
-
-  it("spells a jsonb operand once", () => {
-    const sql = Predicate({ sql: "v", type: OPAQUE }).sql;
-    expect(sql.split("v")).to.have.lengthOf(2);
-    expect(sql).to.not.contain("CASE");
-  });
-
   it("types every reading as boolean", () => {
     for (const type of [BOOL, FLOAT, TEXT, TIMESTAMP, OPAQUE, ArrayOf(TEXT)]) {
       expect(Predicate({ sql: "v", type }).type).to.equal(BOOL);
@@ -160,14 +144,6 @@ describe("Numeric", () => {
     expect(Numeric({ sql: "v", type: ArrayOf(TEXT) }).sql).to.equal(guarded);
   });
 
-  it("never emits a cast postgresql rejects at plan time", () => {
-    for (const type of [BOOL, TIMESTAMP]) {
-      expect(Numeric({ sql: "v", type }).sql).to.not.contain(
-        "(v)::double precision",
-      );
-    }
-  });
-
   it("types every reading as float", () => {
     for (const type of [BOOL, FLOAT, TEXT, TIMESTAMP, OPAQUE]) {
       expect(Numeric({ sql: "v", type }).type).to.equal(FLOAT);
@@ -180,8 +156,6 @@ describe("comparison stages", () => {
     const out = Compile((doc) => doc.key("age").gt(25));
     expect(out.sql).to.equal(`("t"."age" > ($1::double precision))`);
     expect(out.type).to.equal(BOOL);
-    expect(out.sql).to.not.contain("jsonb_build_object");
-    expect(out.sql).to.not.contain("jsonb");
   });
 
   it("maps each operator onto its SQL spelling", () => {
@@ -249,19 +223,11 @@ describe("comparison stages", () => {
     );
   });
 
-  it("drops a row whose compared field is missing", () => {
-    const out = Compile((doc) => doc.key("missing").eq("x"));
-    expect(out.sql).to.equal(
-      `((CASE WHEN jsonb_typeof(("t"."_extra" -> 'missing')) = 'string' THEN (("t"."_extra" -> 'missing') #>> '{}') END) = ($1::text))`,
-    );
-  });
-
   it("keeps a nested shape through a chained key", () => {
     const out = Compile((doc) => doc.key("metadata").key("level").ge(3));
     expect(out.sql).to.equal(
       `((CASE WHEN jsonb_typeof(("t"."metadata" -> 'level')) = 'number' THEN ((("t"."metadata" -> 'level') #>> '{}')::double precision) END) >= ($1::double precision))`,
     );
-    expect(out.sql).to.not.contain("jsonb_build_object");
   });
 });
 

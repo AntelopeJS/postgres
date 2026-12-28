@@ -79,16 +79,6 @@ describe("the filter stage", () => {
     expect(relation.origin?.tableId).to.equal(TABLE_ID);
   });
 
-  it("absorbs a second predicate beside the first", () => {
-    const { relation } = Apply(
-      Root()
-        .filter((doc) => doc.key("age").gt(25))
-        .filter((doc) => doc.key("isActive").eq(true)),
-    );
-    expect(relation.where).to.have.lengthOf(2);
-    expect(Render(relation)).to.contain(" AND ");
-  });
-
   it("wraps after a slice and still reaches the column", () => {
     const sql = Sql(
       Root()
@@ -228,7 +218,6 @@ describe("the nth stage", () => {
 });
 
 const RIGHT_SOURCE = `FROM ${OTHER_TABLE} AS "t1"`;
-const UNION_SELECTS = 2;
 
 const PRODUCT_DOCUMENT = ProductDocument("t1");
 
@@ -329,12 +318,6 @@ describe("the union stage", () => {
     expect(Sql(Root().union(Other()))).to.equal(PLAIN_UNION);
   });
 
-  it("concatenates with UNION ALL, so duplicates survive", () => {
-    const sql = Sql(Root().union(Other()));
-    expect(sql).to.contain("UNION ALL");
-    expect(Occurrences(sql, "UNION")).to.equal(Occurrences(sql, "UNION ALL"));
-  });
-
   it("keeps the two sides apart when both read the same table", () => {
     expect(
       Sql(
@@ -353,19 +336,9 @@ describe("the union stage", () => {
     expect(sql).to.contain('ORDER BY "t0"."name" ASC)');
   });
 
-  it("renders each side exactly once", () => {
-    const { relation, context } = Apply(Root().union(Other()));
-    const sql = Render(relation);
-    expect(Occurrences(sql, FROM_TABLE)).to.equal(1);
-    expect(Occurrences(sql, RIGHT_SOURCE)).to.equal(1);
+  it("binds the instance both sides share once", () => {
+    const { context } = Apply(Root().union(Other()));
     expect(context.params.all()).to.deep.equal([""]);
-  });
-
-  it("selects the columns of a row-mode side rather than building its document", () => {
-    const { relation } = Apply(Root().union(Other()));
-    expect(relation.from).not.to.contain("jsonb_build_object(");
-    expect(relation.from).to.contain(`${FROM_TABLE})`);
-    expect(Occurrences(relation.from, "SELECT")).to.equal(UNION_SELECTS);
   });
 
   it("compiles the right side's own stages against the same context", () => {

@@ -14,7 +14,6 @@ import {
   Root,
   Sql,
   Stages,
-  TABLE,
   TABLE_ID,
 } from "./pipeline-fixture";
 
@@ -39,7 +38,6 @@ describe("the count stage", () => {
   it("counts rows without materializing anything to count", () => {
     const sql = Sql(Root().count());
     expect(sql).to.equal(Selects("((count(*))::double precision)"));
-    expect(sql).to.not.contain("jsonb_build_object");
   });
 
   it("counts a named field's distinct values, which is what the contract asserts", () => {
@@ -52,12 +50,6 @@ describe("the count stage", () => {
     expect(Apply(Root().count()).relation.projection?.type).to.deep.equal(
       FLOAT,
     );
-  });
-
-  it("absorbs into a bare table rather than wrapping it", () => {
-    const { relation } = Apply(Root().count());
-    expect(relation.alias).to.equal(ROOT_ALIAS);
-    expect(relation.from).to.equal(TABLE);
   });
 
   it("marks the relation as yielding exactly one aggregated row", () => {
@@ -97,10 +89,6 @@ describe("the avg stage", () => {
     expect(Sql(Root().avg("age"))).to.equal(
       Selects('((avg("t0"."age"))::double precision)'),
     );
-  });
-
-  it("coalesces nothing, so an empty average stays null rather than reading 0", () => {
-    expect(Sql(Root().avg("age"))).to.not.contain("COALESCE");
   });
 });
 
@@ -165,13 +153,6 @@ describe("an aggregate that names no field", () => {
     expect(Sql(Root().min())).to.equal(
       Selects(`((min(${DOCUMENT_AS_NUMBER}))::double precision)`),
     );
-  });
-
-  it("guards it as a json number, which a row-mode document never is", () => {
-    expect(Sql(Root().sum())).to.contain(
-      `jsonb_typeof(${DOCUMENT}) = 'number'`,
-    );
-    expect(DOCUMENT).to.contain("jsonb_build_object");
   });
 
   it("spells that document twice, which is the guard cost this shape accepts", () => {

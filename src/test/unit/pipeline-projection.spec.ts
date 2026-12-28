@@ -141,7 +141,6 @@ describe("the map stage", () => {
       `SELECT "t1"."value" AS "value" FROM ${MAPPED_AGE} AS "t1"` +
         ` WHERE ((${AGE_FROM_JSON} > ($1::double precision)))`,
     );
-    expect(Occurrences(sql, '"t0"."age"')).to.equal(1);
   });
 
   it("wraps before a second map, so neither projection is inlined into the other", () => {
@@ -154,7 +153,6 @@ describe("the map stage", () => {
       `SELECT (${AGE_FROM_JSON} + ($1::double precision)) AS "value"` +
         ` FROM ${MAPPED_AGE} AS "t1"`,
     );
-    expect(Occurrences(sql, '"t0"."age"')).to.equal(1);
   });
 
   it("keeps the text linear across a chain of three maps", () => {
@@ -187,13 +185,6 @@ describe("the pluck stage", () => {
       `SELECT (jsonb_strip_nulls(jsonb_build_object('name', "t0"."name",` +
         ` 'age', "t0"."age"))) AS "value" ${FROM_TABLE}`,
     );
-  });
-
-  it("references none of the fields it was not asked for", () => {
-    const sql = Sql(Root().pluck("name", "age"));
-    expect(sql).to.not.contain('"t0"."isActive"');
-    expect(sql).to.not.contain('"t0"."_extra"');
-    expect(sql).to.not.contain('"t0"."_id"');
   });
 
   it("routes a declared jsonb field through the container branch", () => {
@@ -260,10 +251,6 @@ describe("the without stage", () => {
     expect(Sql(Root().without("age"))).to.equal(
       `SELECT (${DOCUMENT} - array['age']::text[]) AS "value" ${FROM_TABLE}`,
     );
-  });
-
-  it("emits the document it subtracts from exactly once", () => {
-    expect(Occurrences(Sql(Root().without("age")), '"t0"."name"')).to.equal(1);
   });
 
   it("guards the subtraction, since deleting from a jsonb scalar raises 22023", () => {

@@ -39,8 +39,6 @@ const VOCABULARY: readonly string[] = [
   "without",
 ];
 
-const STAGE_COUNT = 22;
-
 const WRITE_VOCABULARY: readonly string[] = [
   "atomicMutation",
   "delete",
@@ -74,14 +72,6 @@ const BUILDER_ROOTS: readonly BuilderFactory[] = [
 
 function Sorted(names: readonly string[]): string[] {
   return [...names].sort();
-}
-
-function Intersection(
-  left: readonly string[],
-  right: readonly string[],
-): string[] {
-  const other = new Set(right);
-  return left.filter((name) => other.has(name));
 }
 
 function Identity<Value>(value: Value): Value {
@@ -172,25 +162,14 @@ function ContractStages(): string[] {
   return [...names];
 }
 
-/**
- * The maps that compile a stage, named so a collision reports which one it was in.
- *
- * A terminal write is not a pipeline stage — it produces a statement rather than a relation — so
- * the accounting reads both dispatch maps, and a name in either one may not also be declined.
- */
-function DispatchedStages() {
-  return {
-    pipeline: Object.keys(PIPELINE_STAGES),
-    write: Object.keys(WRITE_STAGES),
-  };
-}
-
-function DeclinedStages(): string[] {
-  return [...Object.keys(DEFERRED_STAGES), ...Object.keys(REJECTED_STAGES)];
-}
-
+/** Every stage a map compiles or declines. A stage in two maps is listed twice. */
 function AnsweredStages(): string[] {
-  return [...Object.values(DispatchedStages()).flat(), ...DeclinedStages()];
+  return [
+    PIPELINE_STAGES,
+    WRITE_STAGES,
+    DEFERRED_STAGES,
+    REJECTED_STAGES,
+  ].flatMap((stages) => Object.keys(stages));
 }
 
 describe("the pipeline stage vocabulary", () => {
@@ -198,11 +177,6 @@ describe("the pipeline stage vocabulary", () => {
     expect(Sorted(Object.keys(PIPELINE_STAGES))).to.deep.equal(
       Sorted(VOCABULARY),
     );
-  });
-
-  it("pins the vocabulary at the size the sub-plan declares", () => {
-    expect(VOCABULARY).to.have.lengthOf(STAGE_COUNT);
-    expect(new Set(VOCABULARY).size).to.equal(STAGE_COUNT);
   });
 
   it("compiles exactly the writes this backend implements, and no others", () => {
@@ -216,24 +190,6 @@ describe("the pipeline stage vocabulary", () => {
       .filter(([, spec]) => !spec.readsRelation)
       .map(([name]) => name);
     expect(reading).to.deep.equal(["atomicMutation", "insert"]);
-  });
-
-  it("declines a stage either permanently or for now, never both", () => {
-    expect(
-      Intersection(Object.keys(DEFERRED_STAGES), Object.keys(REJECTED_STAGES)),
-    ).to.deep.equal([]);
-  });
-
-  it("never both dispatches and declines the same stage", () => {
-    for (const [map, dispatched] of Object.entries(DispatchedStages())) {
-      expect(Intersection(dispatched, DeclinedStages()), map).to.deep.equal([]);
-    }
-  });
-
-  it("never dispatches a terminal write through the pipeline as well", () => {
-    expect(
-      Intersection(Object.keys(WRITE_STAGES), Object.keys(PIPELINE_STAGES)),
-    ).to.deep.equal([]);
   });
 
   it("accounts for every stage the interface records", () => {

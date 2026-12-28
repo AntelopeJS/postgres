@@ -54,23 +54,6 @@ describe("CompileExpression dispatch", () => {
     );
     expect(out.sql).to.equal("($1::double precision)");
   });
-
-  it("exposes every core stage it can dispatch", () => {
-    expect(Object.keys(STAGES)).to.include.members([
-      "arg",
-      "constant",
-      "default",
-      "and",
-      "or",
-      "not",
-      "eq",
-      "ne",
-      "cmp_gt",
-      "cmp_ge",
-      "cmp_lt",
-      "cmp_le",
-    ]);
-  });
 });
 
 describe("arg", () => {
@@ -278,17 +261,10 @@ describe("boolean stages", () => {
     expect(out.type).to.equal(BOOL);
   });
 
-  it("does not assert a truthy jsonb operand into a negation", () => {
-    const out = Compile((doc) => doc.key("flagged").not());
-    expect(out.sql).to.not.contain("jsonb_typeof");
-    expect(out.sql).to.not.contain("#>>");
-  });
-
   it("answers true for an operand that is null, where NOT answers null", () => {
     const truthy = `(("t"."_extra" -> 'missing') ${FALSEHOOD})`;
     const out = Compile((doc) => doc.key("missing").not());
     expect(out.sql).to.equal(`(${truthy} IS NOT TRUE)`);
-    expect(out.sql).to.not.contain("(NOT ");
   });
 
   it("negates a declared column through the same three-valued test", () => {

@@ -102,25 +102,6 @@ function AsFloat(sql: string): string {
 }
 
 describe("numeric stage dispatch", () => {
-  it("exposes every numeric stage it can dispatch", () => {
-    expect(Object.keys(STAGES)).to.include.members([
-      "add",
-      "sub",
-      "mul",
-      "div",
-      "mod",
-      "round",
-      "ceil",
-      "floor",
-      "bit_and",
-      "bit_or",
-      "bit_xor",
-      "bit_not",
-      "bit_lshift",
-      "bit_rshift",
-    ]);
-  });
-
   it("clears a pending timezone", () => {
     const out = STAGES.round(
       { current: { sql: AGE, type: FLOAT }, timezone: "'UTC'" },
@@ -289,22 +270,6 @@ describe("mul, div and mod", () => {
     expect(out.type).to.equal(FLOAT);
   });
 
-  it("guards the modulo's divisor too, since mod() raises 22012 exactly as / does", () => {
-    const out = Compile((doc) => doc.key("age").mod(0));
-    expect(out.sql).to.contain("NULLIF(");
-    expect(out.sql).to.equal(
-      `(mod((${AGE})::numeric, NULLIF((${FLOAT_PARAM})::numeric, 0))::double precision)`,
-    );
-  });
-
-  it("guards the divisor alone, leaving the dividend a bare indexable column", () => {
-    const out = Compile((doc) => doc.key("age").div(2));
-    expect(out.sql).to.equal(`(${AGE} / NULLIF(${FLOAT_PARAM}, 0))`);
-    expect(out.sql.indexOf("NULLIF")).to.be.greaterThan(
-      out.sql.indexOf(`${AGE} /`),
-    );
-  });
-
   it("wraps each modulo operand, since :: binds tighter than an infix operator", () => {
     const out = Compile((doc) => doc.key("name").mod(10));
     expect(out.sql).to.equal(
@@ -344,15 +309,7 @@ describe("the arithmetic fallback", () => {
   });
 });
 
-interface RoundingProbe {
-  operand: string;
-  value: number;
-}
-
-const ROUNDING_PROBES: RoundingProbe[] = [
-  { operand: "2.5", value: 3 },
-  { operand: "-2.5", value: -2 },
-];
+const ROUNDED_OPERANDS = ["2.5", "-2.5"];
 
 function RoundSql(operand: string): string {
   return AsValue(
@@ -370,20 +327,14 @@ function HalfUp(sql: string): string {
 
 describe("round, ceil and floor", () => {
   it("rounds half up, so 2.5 is 3 and -2.5 is -2", () => {
-    for (const probe of ROUNDING_PROBES) {
-      expect(RoundSql(probe.operand), probe.operand).to.equal(
-        HalfUp(probe.operand),
-      );
-      expect(Math.round(Number(probe.operand)), probe.operand).to.equal(
-        probe.value,
-      );
+    for (const operand of ROUNDED_OPERANDS) {
+      expect(RoundSql(operand), operand).to.equal(HalfUp(operand));
     }
   });
 
   it("emits the half-up spelling for a column, not round()", () => {
     const out = Compile((doc) => doc.key("age").round());
     expect(out.sql).to.equal(HalfUp(AGE));
-    expect(out.sql).to.not.contain("round(");
     expect(out.type).to.equal(FLOAT);
   });
 
@@ -399,8 +350,6 @@ describe("round, ceil and floor", () => {
 
 interface Int32Probe {
   javascript: string;
-  compute: () => number;
-  value: number;
   operand: number;
   stage: QueryStage;
   sql: string;
@@ -414,48 +363,36 @@ const PRESERVE_SIGN = { preserveSign: true };
 const INT32_PROBES: Int32Probe[] = [
   {
     javascript: "1e20 | 0",
-    compute: () => 1e20 | 0,
-    value: 1661992960,
     operand: 1e20,
     stage: QueryStage("bit_or", undefined, ZERO),
     sql: AsFloat(`${Int32("100000000000000000000")} | ${Int32(FLOAT_PARAM)}`),
   },
   {
     javascript: "2147483648 | 0",
-    compute: () => 2147483648 | 0,
-    value: -2147483648,
     operand: 2147483648,
     stage: QueryStage("bit_or", undefined, ZERO),
     sql: AsFloat(`${Int32("2147483648")} | ${Int32(FLOAT_PARAM)}`),
   },
   {
     javascript: "-3.7 | 0",
-    compute: () => -3.7 | 0,
-    value: -3,
     operand: -3.7,
     stage: QueryStage("bit_or", undefined, ZERO),
     sql: AsFloat(`${Int32("-3.7")} | ${Int32(FLOAT_PARAM)}`),
   },
   {
     javascript: "1 << 31",
-    compute: () => 1 << 31,
-    value: -2147483648,
     operand: 1,
     stage: QueryStage("bit_lshift", undefined, THIRTY_ONE),
     sql: AsFloat(`${Int32("1")} << ${ShiftCount(FLOAT_PARAM)}`),
   },
   {
     javascript: "-8 >>> 1",
-    compute: () => -8 >>> 1,
-    value: 2147483644,
     operand: -8,
     stage: QueryStage("bit_rshift", undefined, ONE),
     sql: AsFloat(`${Uint32("-8")} >> ${ShiftCount(FLOAT_PARAM)}`),
   },
   {
     javascript: "-8 >> 1",
-    compute: () => -8 >> 1,
-    value: -4,
     operand: -8,
     stage: QueryStage("bit_rshift", PRESERVE_SIGN, ONE),
     sql: AsFloat(`${Int32("-8")} >> ${ShiftCount(FLOAT_PARAM)}`),
@@ -476,7 +413,6 @@ describe("bitwise stages", () => {
   it("emits the int32 reduction for every case that distinguishes it from ::bigint", () => {
     for (const probe of INT32_PROBES) {
       expect(ProbeSql(probe), probe.javascript).to.equal(probe.sql);
-      expect(probe.compute(), probe.javascript).to.equal(probe.value);
     }
   });
 

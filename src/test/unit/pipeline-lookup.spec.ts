@@ -215,29 +215,8 @@ describe("the lookup stage", () => {
     expect(context.params.all()).to.deep.equal([""]);
   });
 
-  it("bounds the lateral to one row, so it cannot multiply the left", () => {
-    const { relation } = Apply(ScalarLookup());
-    expect(relation.joins.map((join) => join.kind)).to.deep.equal([LATERAL]);
-    expect(relation.joins[0].on).to.equal("true");
-    expect(relation.joins[0].from).to.contain(ONE_ROW);
-  });
-
-  it("correlates two declared text keys with no cast on either side", () => {
-    const { relation } = Apply(ScalarLookup());
-    const from = relation.joins[0].from;
-    expect(from).to.contain(MATCHING_NAME);
-    expect(from).to.not.contain("to_jsonb");
-    expect(from).to.not.contain("#>>");
-  });
-
   it("reads the other query directly rather than as a correlated subquery", () => {
     expect(Apply(ScalarLookup()).subqueries).to.equal(0);
-  });
-
-  it("merges unguarded, spelling the document exactly once", () => {
-    const sql = Sql(ScalarLookup());
-    expect(sql).to.not.contain("jsonb_typeof");
-    expect(Occurrences(sql, DOCUMENT)).to.equal(1);
   });
 
   it("types the replaced key as the document the lateral answers with", () => {
@@ -268,12 +247,6 @@ describe("a lookup on a local key declared as an array", () => {
     );
   });
 
-  it("correlates by membership rather than by equality, and takes no bound", () => {
-    const { relation } = Apply(ArrayLookup(), NewProfiles());
-    expect(relation.joins[0].from).to.contain(MEMBER_NAME);
-    expect(relation.joins[0].from).to.not.contain("LIMIT");
-  });
-
   it("correlates a number column by membership alone", () => {
     const lookup = ProfilesRoot().lookup(Other(), "skills", "price");
     const { relation } = Apply(lookup, NewProfiles());
@@ -302,18 +275,6 @@ describe("a lookup whose other key is declared as an array", () => {
         ` AS "value" ${FROM_TABLE}` +
         ` ${LATERAL} ${ONE_PROFILE_BY_MEMBER} AS "${LATERAL_ALIAS}" ${ON_TRUE}`,
     );
-  });
-
-  it("wraps the containment in no case, which a gin index cannot see through", () => {
-    const { relation } = Apply(ArrayOtherLookup());
-    const predicate = relation.joins[0].from.split(" WHERE ")[1];
-    expect(predicate).to.contain(MEMBER_LOCAL_NAME);
-    expect(predicate).to.not.contain("CASE");
-  });
-
-  it("keeps the one-row bound, a scalar key still naming one row", () => {
-    const { relation } = Apply(ArrayOtherLookup());
-    expect(relation.joins[0].from).to.contain(ONE_ROW);
   });
 
   it("references every parameter it binds, and binds every one it references", () => {

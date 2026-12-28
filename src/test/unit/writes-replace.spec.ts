@@ -19,7 +19,6 @@ import {
 } from "./pipeline-fixture";
 
 const UPDATE = `UPDATE ${TABLE} AS "t0" SET`;
-const EXISTING_EXTRA = `COALESCE("t0"."_extra", '{}'::jsonb)`;
 const EMPTY_EXTRA = `"_extra" = '{}'::jsonb`;
 
 /** Every declared column of the people table, stated the way a silent payload states it. */
@@ -70,7 +69,6 @@ describe("the replace statement", () => {
           " jsonb_build_object('nickname', to_jsonb(($3::text)))",
       ),
     );
-    expect(Sql(written)).to.not.contain(EXISTING_EXTRA);
   });
 
   it("empties the row for a payload with nothing in it rather than refusing one", () => {
@@ -122,7 +120,6 @@ describe("the replace statement's asserted identity", () => {
         AssertedIdentity("$3"),
       ),
     );
-    expect(Sql(written)).to.not.contain('SET "_id"');
   });
 
   it("empties the row for a payload that names only the key, rather than writing _id as a field to write", () => {

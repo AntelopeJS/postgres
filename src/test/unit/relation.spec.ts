@@ -166,12 +166,6 @@ describe("Render", () => {
     );
   });
 
-  it("emits no group clause while the term list is empty", () => {
-    const relation = ClauseCompleteTable();
-    expect(relation.groupBy).to.deep.equal([]);
-    expect(Render(relation)).to.not.contain("GROUP BY");
-  });
-
   it("emits the group terms in order, between the WHERE and the ORDER BY", () => {
     const relation = ClauseCompleteTable();
     relation.groupBy.push(

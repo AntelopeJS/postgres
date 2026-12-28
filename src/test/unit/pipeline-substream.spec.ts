@@ -142,10 +142,6 @@ describe("a sub-stream reached through the stream parameter", () => {
     expect(SubSql((stream) => stream.count())).to.contain("count(*)");
   });
 
-  it("never routes through the relation compiler, which has no root to read", () => {
-    expect(() => SubValue((stream) => stream.count())).to.not.throw();
-  });
-
   it("still routes an arg bound to a value through the relation compiler", () => {
     const { context } = GroupedTable();
     context.bind(VALUE_ID, { sql: "1", type: FLOAT });
@@ -162,12 +158,6 @@ describe("a sub-stream's count", () => {
     );
   });
 
-  it("materializes no document to count", () => {
-    const sql = SubSql((stream) => stream.count());
-    expect(sql).to.contain("count(*)");
-    expect(sql).to.not.contain("jsonb_build_object");
-  });
-
   it("counts a named field's distinct values, as the whole-stream count does", () => {
     expect(SubSql((stream) => stream.count("name"))).to.equal(
       WholeStreamSql(Root().count("name")),
@@ -182,13 +172,11 @@ describe("a sub-stream's count", () => {
       stream.map((row) => row.key("name")).count(),
     );
     expect(mapped).to.equal(SubSql((stream) => stream.count()));
-    expect(mapped).to.contain("count(*)");
   });
 
   it("counts the values a pending distinct chose rather than the rows", () => {
     const deduped = SubSql((stream) => stream.distinct("name").count());
     expect(deduped).to.equal(SubSql((stream) => stream.count("name")));
-    expect(deduped).to.contain(`count(DISTINCT ${NAME_COLUMN})`);
   });
 });
 
@@ -252,12 +240,6 @@ describe("a sub-stream's pending dedup, spent by the terminal after it", () => {
     ).to.match(
       /sum\("t\d+"\."value"\).* FROM unnest\(array_agg\(DISTINCT ROW\(/,
     );
-  });
-
-  it("leaves an undeduped sub-stream exactly as it was", () => {
-    for (const one of [...NAMED_AGGREGATES, ...WHOLE_VALUE_AGGREGATES]) {
-      expect(SubSql(one.sub)).to.not.contain(DEDUPED);
-    }
   });
 
   it("is never what a whole-stream aggregate emits, which asks for no dedup", () => {

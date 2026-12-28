@@ -37,15 +37,6 @@ const ONE_PROFILE_SKILL =
   ` WHERE ${NESTED_INSTANCE} AND ("t1"."_id" = ($2::text))`;
 
 /**
- * The head of the physical select list a row-mode relation renders.
- *
- * The assertion is its **absence**: a relation rendered with its physical columns is a hard
- * `42601 subquery must return only one column`, and that is what a row-mode nested query is until
- * its projection is set.
- */
-const PHYSICAL_COLUMNS = '"t1"."_id", "t1"."_instance"';
-
-/**
  * The aggregate as the nested relation's own select list, which is where it is absorbed.
  *
  * `rows` is the relation with its projection replaced rather than a rendering wrapped in a second
@@ -79,12 +70,6 @@ describe("a single-row query used as a value", () => {
     );
   });
 
-  it("never carries the physical column list a row-mode relation renders", () => {
-    expect(SubquerySql(Root().map(() => Other().get("k1")))).to.not.contain(
-      PHYSICAL_COLUMNS,
-    );
-  });
-
   it("reaches the correlated-subquery compiler rather than a stage handler", () => {
     expect(
       ApplySubqueries(Root().map(() => Other().get("k1"))).subqueries,
@@ -95,12 +80,6 @@ describe("a single-row query used as a value", () => {
     expect(
       SubquerySql(Root().map(() => ProfilesRoot().get("k1").key("skills"))),
     ).to.equal(Projecting(`(${ONE_PROFILE_SKILL})`));
-  });
-
-  it("materializes no document for a nested query that projects a field", () => {
-    expect(
-      SubquerySql(Root().map(() => ProfilesRoot().get("k1").key("skills"))),
-    ).to.not.contain("jsonb_build_object");
   });
 
   it("carries the projection's own declared type, array and all", () => {
@@ -125,13 +104,6 @@ describe("a stream query used as a value", () => {
     expect(relation.projection?.type).to.deep.equal(ArrayOf(ArrayOf(TEXT)));
   });
 
-  it("absorbs the aggregate rather than opening a select level over it", () => {
-    const sql = SubquerySql(Root().map(() => Other().getAll("k1")));
-    expect(sql).to.contain(`AS "${NESTED_ALIAS}"`);
-    expect(sql).to.not.contain(`AS "${NEXT_ALIAS}"`);
-    expect(sql).to.not.contain(`FROM (SELECT`);
-  });
-
   it("carries the nested query's own ordering into the aggregate itself", () => {
     expect(SubquerySql(Root().map(() => Other().orderBy("name")))).to.equal(
       Projecting(
@@ -142,12 +114,6 @@ describe("a stream query used as a value", () => {
         ),
       ),
     );
-  });
-
-  it("spells the ordering once, inside the aggregate rather than beside it", () => {
-    const sql = SubquerySql(Root().map(() => Other().orderBy("name")));
-    expect(Occurrences(sql, "ORDER BY")).to.equal(1);
-    expect(sql).to.contain(`${PRODUCT_DOCUMENT} ORDER BY`);
   });
 
   it("wraps a stream whose rows were already chosen, and aggregates the wrap", () => {

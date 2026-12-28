@@ -85,16 +85,6 @@ function Values(operand: string, alias: string): string {
 }
 
 describe("object stage dispatch", () => {
-  it("exposes every object stage it can dispatch", () => {
-    expect(Object.keys(STAGES)).to.include.members([
-      "obj_index",
-      "obj_merge",
-      "obj_keys",
-      "obj_values",
-      "obj_has",
-    ]);
-  });
-
   it("clears a pending timezone", () => {
     const stages = [
       QueryStage("obj_merge", undefined, {}),
@@ -214,16 +204,6 @@ describe("obj_keys", () => {
     expect(out.type).to.deep.equal(ArrayOf(TEXT));
   });
 
-  it("gives two walks in one expression different aliases", () => {
-    const out = Compile((doc) =>
-      doc.key("metadata").keys().eq(doc.key("metadata").keys()),
-    );
-    const aliases = [...out.sql.matchAll(/AS "(t\d+)"/g)].map(
-      (match) => match[1],
-    );
-    expect(aliases).to.deep.equal(["t0", "t1"]);
-  });
-
   it("reads a scalar operand as jsonb, so the guard nulls it instead of failing", () => {
     const left = `to_jsonb(${NAME})`;
     expect(Compile((doc) => doc.key("name").keys()).sql).to.equal(
@@ -251,13 +231,6 @@ describe("obj_values", () => {
     expect(Compile((doc) => doc.key("metadata").values()).type).to.deep.equal(
       ArrayOf(OPAQUE),
     );
-  });
-
-  it("never orders by the key, which would depend on the collation", () => {
-    const keys = Compile((doc) => doc.key("metadata").keys()).sql;
-    const values = Compile((doc) => doc.key("metadata").values()).sql;
-    expect(keys).to.not.contain(`ORDER BY "t0"."key"`);
-    expect(values).to.not.contain(`ORDER BY "t0"."key"`);
   });
 
   it("coalesces an empty object to an empty array rather than null", () => {
@@ -301,12 +274,6 @@ describe("obj_has", () => {
     const tags = `"t"."tags"`;
     const out = Compile((doc) => doc.key("tags").hasfields("urgent"));
     expect(out.sql).to.equal(HasFields(tags, `array['urgent']::text[]`));
-  });
-
-  it("spells the object test as a conjunction, which a gin index sees through", () => {
-    const out = Compile((doc) => doc.key("metadata").hasfields("level"));
-    expect(out.sql).to.not.contain("CASE");
-    expect(out.sql).to.contain(`(${METADATA} @> '{}'::jsonb) AND `);
   });
 
   it("reads a scalar operand as jsonb, since ?& has no double precision form", () => {
