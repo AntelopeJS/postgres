@@ -168,7 +168,11 @@ describe("reading an external row by key", () => {
         last_seen: new Date("2026-01-01T00:42:00.000Z"),
       });
     } finally {
-      process.env.TZ = original;
+      if (original === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = original;
+      }
     }
   });
 
