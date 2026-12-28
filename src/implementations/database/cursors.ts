@@ -91,6 +91,7 @@ interface OpenCursor {
   readonly client: CursorClient;
   readonly decode: RowDecoder;
   isDrained: boolean;
+  ended?: Promise<void>;
   timer?: NodeJS.Timeout;
 }
 
@@ -277,10 +278,8 @@ async function Teardown(
     return;
   }
   ClearReaper(cursor);
-  await Discard(
-    cursor.client,
-    reason === FAILED ? ROLLBACK : CLOSE_AND_ROLLBACK,
-  );
+  await (cursor.ended ??
+    Discard(cursor.client, reason === FAILED ? ROLLBACK : CLOSE_AND_ROLLBACK));
   state.cursor = undefined;
   Forget(reqId);
 }
@@ -403,6 +402,9 @@ async function Advance(
     await Teardown(reqId, state, EXHAUSTED);
     return batch;
   }
+  if (cursor.isDrained) {
+    cursor.ended = Discard(cursor.client, CLOSE_AND_ROLLBACK);
+  }
   ArmReaper(reqId, state, cursor, options.cursorIdleTimeoutMs);
   return state.isClosing ? Done() : batch;
 }
@@ -428,10 +430,12 @@ async function Advance(
  * forgotten one.
  *
  * A batch shorter than the configured count means the cursor is exhausted, so it is handed over
- * without a further round trip and the read after it tears the cursor down and answers the empty
- * batch. Nothing asks for that: the contract's own suite iterates to completion and never closes,
- * so self-reclaim is the only thing between this adapter and one leaked pool client per iteration.
- * The cursor stays live until that read rather than ending with its last batch, because an ending
+ * without a further round trip, the cursor closes and gives its client back while the consumer
+ * works through it, and the read after it answers the empty batch once the client is back. Nothing
+ * asks for that: the contract's own suite iterates to completion and never closes, so self-reclaim
+ * is the only thing between this adapter and one leaked pool client per iteration, and closing with
+ * the last batch keeps loops that read inside their body from holding the pool between them.
+ * The state stays live until that read rather than ending with its last batch, because an ending
  * is only remembered for `REMEMBERED_ENDINGS` others, and the empty batch is still owed.
  *
  * The idle timeout runs from the read that hands a batch over to the next read, so a consumer has
