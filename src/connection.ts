@@ -65,6 +65,7 @@ const SLOW_ACQUIRE = `no PostgreSQL client has become available in ${SLOW_ACQUIR
 let pool: Pool | undefined;
 let connectFailure: string | undefined;
 let isWaiting = false;
+let disconnecting = 0;
 
 export type BeforeDisconnect = () => void | PromiseLike<void>;
 
@@ -194,6 +195,15 @@ export function RegisterBeforeDisconnect(callback: BeforeDisconnect) {
 }
 
 /**
+ * Whether a teardown is running, from its first callback until the pool has ended.
+ *
+ * A holder that starts work in between is one no callback closes any more, so it asks this first.
+ */
+export function IsDisconnecting(): boolean {
+  return disconnecting > 0;
+}
+
+/**
  * Settles every registered callback, then runs `endPool`.
  *
  * A callback that throws or rejects must not keep the pool open — a cursor whose close failed is
@@ -206,8 +216,13 @@ export function RegisterBeforeDisconnect(callback: BeforeDisconnect) {
  * no module state.
  */
 export async function SettleBeforeDisconnect(endPool: PoolTeardown) {
-  await Promise.allSettled([...beforeDisconnect].map(Invoke));
-  await endPool();
+  disconnecting++;
+  try {
+    await Promise.allSettled([...beforeDisconnect].map(Invoke));
+    await endPool();
+  } finally {
+    disconnecting--;
+  }
 }
 
 async function EndPool() {
