@@ -36,6 +36,9 @@ interface Tables {
 }
 
 const SCHEMA_ID = "deletes";
+/** A join of the table with itself runs past the limit at this size, and within it at 5,000 rows. */
+const ROWS = 20_000;
+const LIMIT_MS = 10_000;
 
 let schema: Schema<Tables>;
 
@@ -202,9 +205,6 @@ describe("the rows a delete removes", () => {
 });
 
 describe("a write in an instance added since the last ANALYZE", () => {
-  const ROWS = 100_000;
-  const LIMIT_MS = 10_000;
-
   const SELECTIONS = {
     filters: Old,
     "filters and a limit": (rows: Selection<Session>) =>
