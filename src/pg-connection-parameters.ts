@@ -22,6 +22,8 @@ declare module "pg" {
      * config it names.
      */
     connectionParameters: ConnectionParameters;
+    /** The parameters `pg` 8 sends in the startup packet of every connection it opens. */
+    getStartupConf(): Record<string, string>;
   }
 }
 

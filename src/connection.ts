@@ -1,4 +1,5 @@
 import {
+  Client,
   type ClientBase,
   DatabaseError,
   Pool,
@@ -73,8 +74,35 @@ export type PoolTeardown = () => Promise<void>;
 
 const beforeDisconnect = new Set<BeforeDisconnect>();
 
+const PINNED_SESSION = { TimeZone: "UTC", DateStyle: "ISO, MDY" };
+
+interface ParameterStatus {
+  parameterName: string;
+  parameterValue: string;
+}
+
+/**
+ * Sends the pinned settings as it connects, and records what the server reports back. `pg-native`
+ * calls no `getStartupConf`, so it reports nothing.
+ */
+class PinnedClient extends Client {
+  readonly reported = new Map<string, string>();
+
+  override getStartupConf() {
+    this.connection.on("parameterStatus", (message: ParameterStatus) => {
+      this.reported.set(message.parameterName, message.parameterValue);
+    });
+    return { ...super.getStartupConf(), ...PINNED_SESSION };
+  }
+}
+
 function PinSession(client: ClientBase) {
-  return client.query(SESSION_SETTINGS);
+  const pinned =
+    client instanceof PinnedClient &&
+    Object.entries(PINNED_SESSION).every(
+      ([name, value]) => client.reported.get(name) === value,
+    );
+  return pinned ? undefined : client.query(SESSION_SETTINGS);
 }
 
 /** Turns a callback's synchronous throw into a rejection, which is all `allSettled` can absorb. */
@@ -134,7 +162,10 @@ async function ToleratesConnectFailure(): Promise<boolean> {
  * resolves to a different month under `DateStyle = 'German, DMY'`. No single
  * expression can branch on whether its input carries an offset, so unlike the
  * extractions, which name their zone explicitly, this one has to be pinned on
- * the session. Pinning through `onConnect` rather than the pool's `connect`
+ * the session. Both travel in the startup packet, so a connection costs no extra
+ * round trip for them. A connection whose server does not report both pinned
+ * values back while it connects, whatever drops them, is sent a `SET` before it
+ * is handed out. Sending it through `onConnect` rather than the pool's `connect`
  * event is what keeps a failure from leaving a half-initialized client in the
  * pool: the pool ends that client and rejects the acquisition, which the
  * verification below turns into a failed `construct()`.
@@ -151,7 +182,11 @@ export async function Connect(options?: Options) {
   await Disconnect();
   const resolved = SetOptions(options);
   const created = GuardPool(
-    new Pool({ ...ConnectionConfig(), onConnect: PinSession }),
+    new Pool({
+      Client: PinnedClient,
+      ...ConnectionConfig(),
+      onConnect: PinSession,
+    }),
   );
   try {
     const client = await created.connect();
