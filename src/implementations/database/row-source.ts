@@ -221,6 +221,28 @@ export class ColumnRowSource implements RowSource {
     return this.address(EXTRA_COLUMN, OPAQUE).sql;
   }
 
+  /**
+   * A key as {@link toJson} answers it, without building the document.
+   *
+   * The document merges the overflow column last, so a declared key that a row also holds there
+   * reads as the overflow's value: one that was stored before the field was declared and that the
+   * column cannot hold, or one written by a process that does not declare the field.
+   */
+  public documented(name: string): Compiled {
+    const column = FiniteNumber(this.field(name));
+    if (!DocumentKeys(this.table).includes(name)) {
+      return column;
+    }
+    const kept: Compiled = {
+      sql: JsonKey(this.overflow(), name),
+      type: OPAQUE,
+    };
+    return {
+      sql: `(CASE WHEN ${kept.sql} IS NULL THEN ${column.sql} ELSE ${Cast(kept, column.type).sql} END)`,
+      type: column.type,
+    };
+  }
+
   public dynamicField(key: Compiled, def?: Compiled): Compiled {
     const document = this.toJson().sql;
     return WithDefault(
@@ -319,7 +341,7 @@ export class JsonRowSource implements RowSource {
 }
 
 /** A number as a json document answers it: json spells no `NaN` and no infinity, so they are NULL. */
-function FiniteNumber(value: Compiled): Compiled {
+export function FiniteNumber(value: Compiled): Compiled {
   if (value.type.kind !== "float") {
     return value;
   }
@@ -327,25 +349,6 @@ function FiniteNumber(value: Compiled): Compiled {
     sql: `(CASE WHEN abs(${value.sql}) < 'Infinity' THEN ${value.sql} END)`,
     type: value.type,
   };
-}
-
-/**
- * Field access over a document whose members are still at hand, each read where it is rather than
- * out of the document, with the value the document would answer.
- */
-export class RecordRowSource extends JsonRowSource {
-  public constructor(private readonly document: Compiled) {
-    super(document);
-  }
-
-  public field(name: string, def?: Compiled): Compiled {
-    const parts = this.document.parts;
-    const index = parts?.names?.indexOf(name) ?? -1;
-    const member = parts?.values[index];
-    return member
-      ? WithDefault(FiniteNumber(member), def)
-      : super.field(name, def);
-  }
 }
 
 /**
@@ -410,7 +413,7 @@ function CompositeOperand(
 
 const ABSENT_TEXT: Compiled = { sql: "NULL::text", type: TEXT };
 
-const ABSENT_VALUE: Compiled = { sql: "NULL::jsonb", type: OPAQUE };
+export const ABSENT_VALUE: Compiled = { sql: "NULL::jsonb", type: OPAQUE };
 
 /**
  * Where an external row source reads its columns from.

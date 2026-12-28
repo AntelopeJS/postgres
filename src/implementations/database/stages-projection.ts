@@ -1,20 +1,42 @@
+import assert from "node:assert";
 import { AsJson } from "./readings";
 import { WithDefault } from "./coerce";
 import { type Compiled, QuoteLiteral } from "./sql";
-import { JsonOf, OPAQUE, KeyTypesOf, type SqlType } from "./types";
+import {
+  JsonOf,
+  OPAQUE,
+  KeyTypesOf,
+  MergeKeyTypes,
+  type SqlType,
+} from "./types";
 import {
   DecodeFunction,
   DecodeValue,
   NULL_JSON,
+  type RecordedFunction,
   RecordedLambda,
+  WithBoundArguments,
 } from "./value";
+import type { DecodingContext } from "./context";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
-import { BuildDocument, type DocumentMember } from "./row-source";
+import {
+  BuildDocument,
+  type DocumentMember,
+  type RowSource,
+} from "./row-source";
 import { ARRAY_TYPEOF, HeldOnce, OBJECT_TYPEOF, TextArray } from "./jsonb";
 import { FIRST_OPERAND, FieldNames, FieldOf, RequireOperand } from "./stage";
-import { CurrentValue, SetPlainProjection, SetProjection } from "./relation";
-import { Prepare, type RelationFlag } from "./render";
-import { ClassifyMember } from "./member";
+import {
+  CurrentValue,
+  type Relation,
+  SetOverlay,
+  SetPlainProjection,
+  SetProjection,
+} from "./relation";
+import { OpenMembers, Prepare, type RelationFlag } from "./render";
+import { ClassifyMember, type Member } from "./member";
+import { MERGE_STAGE } from "./stages-object";
+import { ARG_STAGE } from "./subquery";
 
 /**
  * Every projection stage is blocked by a pending projection and by nothing else.
@@ -45,15 +67,64 @@ const DefaultStage: PipelineStage = (relation, stage, context) => {
  * Binding the source rather than a document is what keeps `map(d => d.key("name"))` a bare column.
  */
 const MapStage: PipelineStage = (relation, stage, context) => {
+  const mapper = RecordedLambda(stage, FIRST_OPERAND);
+  const record = MergedRecord(mapper);
+  const members = record && OpenMembers(relation);
+  if (members) {
+    return MergeRecord(relation, members, mapper, record, context);
+  }
   const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
-  const body = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
-    prepared.source,
-  ]);
+  const body = DecodeFunction(mapper, context, [prepared.source]);
   const value = RequireOperand(body, stage, FIRST_OPERAND);
   const mapped = SetProjection(prepared, value);
   mapped.mappedRecord = value.parts?.names ? value : undefined;
   return mapped;
 };
+
+/** The record a mapper merges into its own row, for a mapper that does nothing else. */
+function MergedRecord(mapper: RecordedFunction): Member | undefined {
+  const [[parameter], body] = mapper.args;
+  const mapped = ClassifyMember(body);
+  if (mapped.kind !== "proxy") {
+    return undefined;
+  }
+  const [row, merge, ...rest] = mapped.value.build();
+  const mergesRow =
+    row?.stage === ARG_STAGE &&
+    String(row.args[FIRST_OPERAND]) === String(parameter) &&
+    merge?.stage === MERGE_STAGE &&
+    rest.length === 0;
+  const record = mergesRow
+    ? ClassifyMember(merge.args[FIRST_OPERAND])
+    : undefined;
+  return record?.kind === "record" ? record : undefined;
+}
+
+/** `map(row => row.merge({…}))`, whose members a later stage can still read one by one. */
+function MergeRecord(
+  relation: Relation,
+  below: RowSource,
+  mapper: RecordedFunction,
+  record: Member,
+  context: DecodingContext,
+): Relation {
+  const row = relation.projection ? below : relation.source;
+  const merged = WithBoundArguments(mapper, context, [row], () =>
+    DecodeValue(record, context),
+  );
+  assert(merged, "A record always decodes to a document");
+  const document = CurrentValue(relation);
+  const names = merged.parts?.names ?? [];
+  return SetOverlay(
+    relation,
+    {
+      sql: `(${document.sql} || ${merged.sql})`,
+      type: MergeKeyTypes(document.type, merged.type),
+    },
+    below,
+    new Map(names.map((name, index) => [name, merged.parts?.values[index]])),
+  );
+}
 
 /**
  * Builds a document from the named fields alone, through the shared document builder.
@@ -102,12 +173,22 @@ function Remaining(
 }
 
 const WithoutStage: PipelineStage = (relation, stage, context) => {
+  const removed = FieldNames(stage);
+  const members = OpenMembers(relation);
+  if (members) {
+    const document = CurrentValue(relation);
+    return SetOverlay(
+      relation,
+      {
+        sql: `(${document.sql} - ${TextArray(removed)})`,
+        type: RemainingType(document.type, removed),
+      },
+      members,
+      new Map(removed.map((name) => [name, undefined])),
+    );
+  }
   const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
-  const value = Remaining(
-    CurrentValue(prepared),
-    FieldNames(stage),
-    context.nextAlias(),
-  );
+  const value = Remaining(CurrentValue(prepared), removed, context.nextAlias());
   return SetProjection(prepared, value);
 };
 

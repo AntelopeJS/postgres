@@ -6,6 +6,7 @@ import { OptionsOf } from "./utils";
 import type { Compiled } from "./sql";
 import { Cast, Widen } from "./coerce";
 import type { SqlType } from "./types";
+import { NamedField } from "./row-source";
 import type { DecodingContext } from "./context";
 import { DecodeFunction, DecodeValue, RecordedLambda } from "./value";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
@@ -21,6 +22,7 @@ import {
 } from "./relation";
 import {
   Prepare,
+  PrepareRow,
   type RelationFlag,
   Render,
   RowBound,
@@ -80,16 +82,34 @@ function Bound(
 }
 
 /**
+ * A condition over computed members, tested only on the rows that were there to compute them from.
+ * One `WHERE` promises no order, so without this a member could fail on a row an earlier filter
+ * drops, as a number too large to double does.
+ */
+function ComputedUnder(under: string | undefined, condition: string): string {
+  return under ? `(CASE WHEN ${under} THEN ${condition} END)` : condition;
+}
+
+/**
  * Binds the predicate to the relation's own source rather than to a materialized document, which
  * is what keeps `filter((doc) => doc.key("age").gt(25))` reading a btree-indexed column.
  */
 const FilterStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, WHERE_BLOCKERS, context);
+  const { relation: prepared, row } = PrepareRow(
+    relation,
+    WHERE_BLOCKERS,
+    context,
+  );
   const body = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
-    prepared.source,
+    row,
   ]);
   const predicate = RequireOperand(body, stage, FIRST_OPERAND);
-  prepared.where.push(`(${Predicate(predicate).sql})`);
+  const condition = `(${Predicate(predicate).sql})`;
+  prepared.where.push(
+    row === prepared.source
+      ? condition
+      : ComputedUnder(prepared.computedUnder, condition),
+  );
   return prepared;
 };
 
@@ -107,14 +127,19 @@ function SortName(stage: QueryStage): string {
  * No null ordering is spelled: naming one turns an index range scan into a sort.
  */
 const OrderByStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, ORDER_BLOCKERS, context);
+  const { relation: prepared, row } = PrepareRow(
+    relation,
+    ORDER_BLOCKERS,
+    context,
+  );
+  const name = SortName(stage);
   const descending = OptionsOf(stage)?.direction === DESCENDING;
-  const terms = ScanColumns(prepared, SortName(stage)).flatMap(
-    (column): OrderTerm[] =>
-      (column.native?.order ?? [column.sql]).map((sql) => ({
-        sql,
-        descending,
-      })),
+  const columns =
+    row === prepared.source
+      ? ScanColumns(prepared, name)
+      : [NamedField(row, name)];
+  const terms = columns.flatMap((column): OrderTerm[] =>
+    (column.native?.order ?? [column.sql]).map((sql) => ({ sql, descending })),
   );
   prepared.orderBy.unshift(...terms);
   return prepared;

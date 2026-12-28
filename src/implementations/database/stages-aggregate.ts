@@ -6,7 +6,7 @@ import { type Compiled, Filtered } from "./sql";
 import { AsFloat, Numeric, ORDERED_KINDS } from "./readings";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import { CurrentValue, type Relation, SetProjection } from "./relation";
-import { AbsorbOrder, Prepare, type RelationFlag } from "./render";
+import { DiscardOrder, Prepare, type RelationFlag } from "./render";
 import { IsString } from "./guards";
 
 /**
@@ -179,11 +179,11 @@ export function Tally(operand?: Compiled, kept?: readonly string[]): Compiled {
 
 /**
  * Moves the relation into value mode over the one row an aggregate yields, clearing the order.
- * The terms are discarded through {@link AbsorbOrder}, which asserts that none carries a `$n`.
+ * The terms are discarded through {@link DiscardOrder}, which asserts that none carries a `$n`.
  */
 function SetAggregate(relation: Relation, value: Compiled): Relation {
   const aggregate = SetProjection(relation, value);
-  AbsorbOrder(aggregate);
+  DiscardOrder(aggregate);
   aggregate.single = true;
   aggregate.aggregated = true;
   return aggregate;

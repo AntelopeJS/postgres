@@ -12,9 +12,13 @@ import {
   JsonRowSource,
   LoggedColumns,
   NamedField,
-  RecordRowSource,
   type RowSource,
 } from "./row-source";
+import {
+  type Overlay,
+  OverlayRowSource,
+  RecordRowSource,
+} from "./document-source";
 
 /** The single column a value-mode relation projects, and the key its rows are decoded from. */
 export const OUTPUT_COLUMN = "value";
@@ -133,6 +137,10 @@ export interface Relation {
   projectedFrom?: RowSource;
   /** The projection, where a `map` built it as a document whose members are known. */
   mappedRecord?: Compiled;
+  /** The members of the projected document, where each is still readable — see {@link SetOverlay}. */
+  members?: RowSource;
+  /** The conditions the rows met before {@link Relation.members} were computed from them. */
+  computedUnder?: string;
 }
 
 type RelationSeed = Pick<
@@ -306,7 +314,37 @@ export function SetProjection(relation: Relation, value: Compiled): Relation {
   relation.origin = undefined;
   relation.projectedFrom = undefined;
   relation.mappedRecord = undefined;
+  relation.members = undefined;
+  relation.computedUnder = undefined;
   return relation;
+}
+
+const LONGEST_REPEATED = 1000;
+const NESTED_SELECT = /\bSELECT\b/;
+
+/** Whether a fragment may be spelled again by each stage that reads it, rather than computed once. */
+function IsRepeatable(sql: string): boolean {
+  return sql.length <= LONGEST_REPEATED && !NESTED_SELECT.test(sql);
+}
+
+/**
+ * Projects a document made by overlaying members on the one `below` reads, and keeps every member
+ * readable where it is, so that a later filter or sort builds no document to read one key.
+ */
+export function SetOverlay(
+  relation: Relation,
+  document: Compiled,
+  below: RowSource,
+  overlay: Overlay,
+): Relation {
+  const projected = SetProjection(relation, document);
+  const under = relation.where.join(" AND ");
+  const repeated = [...overlay.values()].map((member) => member?.sql ?? "");
+  if ([under, ...repeated].every(IsRepeatable)) {
+    projected.members = new OverlayRowSource(document, below, overlay);
+    projected.computedUnder = under || undefined;
+  }
+  return projected;
 }
 
 /**
