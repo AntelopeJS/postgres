@@ -136,6 +136,11 @@ export interface Relation {
   namesWrittenRow?: boolean;
   /** The source a plain projection renamed — see {@link SetPlainProjection}. */
   projectedFrom?: RowSource;
+  /**
+   * The members of a `pluck` over table columns, in the key order of its document, which a read
+   * selects one column each rather than the document. {@link SetProjection} clears them.
+   */
+  plucked?: DocumentMember[];
   /** The projection, where a `map` built it as a document whose members are known. */
   mappedRecord?: Compiled;
   /** The members of the projected document, where each is still readable — see {@link SetOverlay}. */
@@ -323,6 +328,7 @@ export function SetProjection(relation: Relation, value: Compiled): Relation {
   relation.source = new JsonRowSource(value);
   relation.origin = undefined;
   relation.projectedFrom = undefined;
+  relation.plucked = undefined;
   relation.mappedRecord = undefined;
   relation.members = undefined;
   relation.computedUnder = undefined;

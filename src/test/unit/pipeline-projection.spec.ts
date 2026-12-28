@@ -1,7 +1,11 @@
 import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 
-import { FENCE_OFFSET, Render } from "../../implementations/database/render";
+import {
+  FENCE_OFFSET,
+  Render,
+  RenderRead,
+} from "../../implementations/database/render";
 import {
   Apply,
   CallerRoot,
@@ -229,6 +233,19 @@ describe("the pluck stage", () => {
     expect(
       Apply(Root().pluck("name", "age")).context.params.all(),
     ).to.deep.equal([]);
+  });
+
+  it("reads a final pluck as one column per member, once each and in the key order of its document", () => {
+    const read = Apply(
+      CallerRoot().pluck("nickname", "joined", "name", "meta", "name"),
+    ).relation;
+    expect(RenderRead(read)).to.equal(
+      `SELECT (CASE WHEN "t0"."meta" IS NOT NULL THEN jsonb_build_array("t0"."meta") END)` +
+        ` AS "value0", "t0"."name" AS "value1",` +
+        ` floor(EXTRACT(EPOCH FROM "t0"."joined") * 1000)::double precision AS "value2",` +
+        ` (CASE WHEN ("t0"."_extra" -> 'nickname') IS NOT NULL` +
+        ` THEN jsonb_build_array(("t0"."_extra" -> 'nickname')) END) AS "value3" ${FROM_TABLE}`,
+    );
   });
 
   it("types the projection as the plucked fields alone", () => {

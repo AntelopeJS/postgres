@@ -163,7 +163,9 @@ function Lifecycle(stages: QueryStage[]): Promise<LifecycleAnswer> | undefined {
  *
  * Dispatches on the same {@link OutputValue} discriminator the select list was built from, so the two
  * output modes cannot drift apart, and reads `_id` through `DecodeRow` rather than by enumerating
- * fields, which never carry it.
+ * fields, which never carry it. A final `pluck` over table columns reads one column per member
+ * instead, a json one inside a one-item array and a date as its milliseconds, and builds its
+ * document here.
  *
  * **A cursor decodes through this and never through {@link DecodeResult}**, which is one letter
  * apart in spirit and means something else: the result decoder applies the relation's
@@ -172,6 +174,24 @@ function Lifecycle(stages: QueryStage[]): Promise<LifecycleAnswer> | undefined {
  * simply has at most one row to yield and needs no case of its own.
  */
 export function DecodeRows(relation: Relation, rows: ResultRow[]): RowValue[] {
+  if (relation.plucked) {
+    const members = relation.plucked.map(({ name, type }, index) => ({
+      name,
+      type,
+      column: `${OUTPUT_COLUMN}${index}`,
+    }));
+    return rows.map((row) => {
+      const document: RowObject = {};
+      for (const { name, type, column } of members) {
+        const cell = row[column];
+        if (cell !== null) {
+          const value = Array.isArray(cell) ? cell[0] : cell;
+          document[name] = ReviveValue(value === 0 ? 0 : value, type);
+        }
+      }
+      return document;
+    });
+  }
   const value = OutputValue(relation);
   if (value) {
     return rows.map((row) => ReviveValue(row[OUTPUT_COLUMN], value.type));

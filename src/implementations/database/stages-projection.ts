@@ -21,6 +21,7 @@ import type { DecodingContext } from "./context";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import {
   BuildDocument,
+  ColumnRowSource,
   type DocumentMember,
   type RowSource,
 } from "./row-source";
@@ -46,6 +47,8 @@ import { ARG_STAGE } from "./subquery";
 const PROJECTION_BLOCKERS: readonly RelationFlag[] = ["projection"];
 
 const KEPT_COLUMN = "kept";
+/** The most members a read selects as columns, under the 1,664 entries of a target list. */
+const MOST_COLUMNS = 1600;
 const CONTAINER_TYPES = [OBJECT_TYPEOF, ARRAY_TYPEOF]
   .map(QuoteLiteral)
   .join(", ");
@@ -139,7 +142,8 @@ function MembersOf(record: Compiled): Overlay {
 
 /**
  * Builds a document from the named fields alone, through the shared document builder.
- * `_id` is a field like any other here, present only if it was asked for.
+ * `_id` is a field like any other here, present only if it was asked for. Over table columns it
+ * also keeps its members, so that a read ending here selects them rather than the document.
  */
 const PluckStage: PipelineStage = (relation, stage, context) => {
   const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
@@ -148,7 +152,21 @@ const PluckStage: PipelineStage = (relation, stage, context) => {
     name,
     ...source.field(name),
   }));
-  return SetPlainProjection(prepared, BuildDocument(members), source);
+  const named = new Map(members.map((member) => [member.name, member]));
+  const columnar =
+    source instanceof ColumnRowSource &&
+    !prepared.distinct &&
+    named.size <= MOST_COLUMNS &&
+    !named.has("__proto__");
+  const plucked = SetPlainProjection(prepared, BuildDocument(members), source);
+  if (columnar) {
+    plucked.plucked = [...named.values()].sort(
+      (a, b) =>
+        Buffer.byteLength(a.name) - Buffer.byteLength(b.name) ||
+        Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)),
+    );
+  }
+  return plucked;
 };
 
 function RemainingType(type: SqlType, removed: readonly string[]): SqlType {
