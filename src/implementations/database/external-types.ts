@@ -411,12 +411,13 @@ function Clamped(sql: string): string {
 /**
  * A number compared with an integer column, as the `bigint` every integer type has a cross-type
  * operator with, so the column's index serves it. An ordering rounds toward the operator, and
- * equality keeps only a whole number in range; either way the cast cannot raise.
+ * equality keeps only a whole number in range; either way the cast cannot raise. NULL stays NULL,
+ * which `LEAST` and `GREATEST` would read as a bound, so it orders no row.
  */
 const IntegerConversion: Conversion = (other, operator) => {
   const rounding = INTEGER_ROUNDING.get(operator);
   if (rounding) {
-    return `(${Clamped(`${rounding}(${other})`)})`;
+    return `(CASE WHEN ${other} IS NOT NULL THEN ${Clamped(`${rounding}(${other})`)} END)`;
   }
   return `(CASE WHEN ${other} = trunc(${other}) AND abs(${other}) <= ${INTEGER_BOUND} THEN (${other})::bigint END)`;
 };

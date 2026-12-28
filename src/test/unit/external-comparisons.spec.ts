@@ -193,7 +193,7 @@ describe("comparisons against an external relation's own column types", () => {
         Table("accounts").filter((row) => row.key("score")[method](5.5)),
       );
       expect(sql).to.contain(
-        `("t0"."score" ${operator} ((LEAST(GREATEST(${rounding}(`,
+        `("t0"."score" ${operator} (CASE WHEN ($1::double precision) IS NOT NULL THEN (LEAST(GREATEST(${rounding}(`,
       );
     });
   }
