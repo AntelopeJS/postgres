@@ -17,14 +17,17 @@ import { AccessOf, RELATIONS_SQL, type RelationRow } from "./external-access";
 import {
   type CatalogColumn,
   type CatalogIndex,
+  COLUMNS_SQL,
+  INDEXES_SQL,
   KeyOf,
-  ReadColumns,
-  ReadIndexes,
+  ReadByRelation,
+  type Related,
 } from "./external-catalog";
 import {
   AcceptedDeclarations,
   UnsupportedReason,
 } from "./external-declarations";
+import { Sequentially } from "./external-measures";
 import {
   Describe,
   DescribeKeyColumns,
@@ -75,20 +78,27 @@ const COLUMN_LIST = (relation: string, keys: string) => `ARRAY(
       ORDER BY k.o
     )`;
 
-/** Declared foreign keys out of or into a relation, inherited partition copies left out. */
+/**
+ * Declared foreign keys out of or into each relation of `$1`, once per relation, inherited partition
+ * copies left out.
+ */
 const REFERENCES_SQL = `
-  SELECT con.conname AS name,
+  SELECT r.relid, con.conname AS name,
     format('%I.%I', fn.nspname, fc.relname) AS "fromTable",
     format('%I.%I', tn.nspname, tc.relname) AS "toTable",
     fn.nspname || '.' || fc.relname AS "fromRelation", ${COLUMN_LIST("conrelid", "conkey")} AS "fromColumns",
     tn.nspname || '.' || tc.relname AS "toRelation", ${COLUMN_LIST("confrelid", "confkey")} AS "toColumns"
-  FROM pg_constraint con
+  FROM unnest($1::oid[]) r(relid)
+  JOIN pg_constraint con ON r.relid IN (con.conrelid, con.confrelid)
   JOIN pg_class fc ON fc.oid = con.conrelid
   JOIN pg_namespace fn ON fn.oid = fc.relnamespace
   JOIN pg_class tc ON tc.oid = con.confrelid
   JOIN pg_namespace tn ON tn.oid = tc.relnamespace
-  WHERE con.contype = 'f' AND con.conparentid = 0 AND (con.conrelid = $1 OR con.confrelid = $1)
-  ORDER BY con.conname`;
+  WHERE con.contype = 'f' AND con.conparentid = 0
+  ORDER BY con.conname, con.oid`;
+
+/** Relations whose catalog rows one query reads, so a large database sends no unbounded `oid[]`. */
+const RELATIONS_PER_READ = 200;
 
 const INFO_SQL = `
   SELECT current_setting('server_version') AS version, current_database() AS database,
@@ -196,12 +206,35 @@ async function SummaryOf(
   };
 }
 
-export async function Summarize(row: RelationRow): Promise<RelationSummary> {
-  const [columns, indexes] = await Promise.all([
-    ReadColumns(row.oid),
-    ReadIndexes(row.oid),
-  ]);
-  return SummaryOf(row, KeyFrom(indexes, columns));
+/** `work` over `rows` cut into reads of {@link RELATIONS_PER_READ}, results in the order of `rows`. */
+async function InReads<R>(
+  rows: RelationRow[],
+  work: (rows: RelationRow[], oids: number[]) => Promise<R[]>,
+): Promise<R[]> {
+  const results: R[] = [];
+  for (let start = 0; start < rows.length; start += RELATIONS_PER_READ) {
+    const read = rows.slice(start, start + RELATIONS_PER_READ);
+    const oids = read.map((row) => row.oid);
+    results.push(...(await work(read, oids)));
+  }
+  return results;
+}
+
+export async function Summarize(
+  rows: RelationRow[],
+): Promise<RelationSummary[]> {
+  return InReads(rows, async (read, oids) => {
+    const [columns, indexes] = await Promise.all([
+      ReadByRelation<CatalogColumn & Related>(COLUMNS_SQL, oids),
+      ReadByRelation<CatalogIndex & Related>(INDEXES_SQL, oids),
+    ]);
+    return Sequentially(read, (row) =>
+      SummaryOf(
+        row,
+        KeyFrom(indexes.get(row.oid) ?? [], columns.get(row.oid) ?? []),
+      ),
+    );
+  });
 }
 
 function ReadOnlyOf(column: CatalogColumn, path: string): string | undefined {
@@ -261,18 +294,40 @@ export function ReferenceOf(row: ReferenceRow): Reference {
 }
 
 export async function ReadReferences(oid: number): Promise<ReferenceRow[]> {
-  return (await Query<ReferenceRow>(REFERENCES_SQL, [oid])).rows;
+  return (
+    (await ReadByRelation<ReferenceRow & Related>(REFERENCES_SQL, [oid])).get(
+      oid,
+    ) ?? []
+  );
 }
 
-export async function DescribeRow(
+export async function DescribeRows(
+  rows: RelationRow[],
+): Promise<RelationDescription[]> {
+  return InReads(rows, async (read, oids) => {
+    const [columns, indexes, references] = await Promise.all([
+      ReadByRelation<CatalogColumn & Related>(COLUMNS_SQL, oids),
+      ReadByRelation<CatalogIndex & Related>(INDEXES_SQL, oids),
+      ReadByRelation<ReferenceRow & Related>(REFERENCES_SQL, oids),
+    ]);
+    return Sequentially(read, (row) =>
+      DescribeRow(
+        row,
+        columns.get(row.oid) ?? [],
+        indexes.get(row.oid) ?? [],
+        references.get(row.oid) ?? [],
+      ),
+    );
+  });
+}
+
+async function DescribeRow(
   row: RelationRow,
+  columns: CatalogColumn[],
+  indexes: CatalogIndex[],
+  references: ReferenceRow[],
 ): Promise<RelationDescription> {
   const relation = RelationName(row);
-  const [columns, indexes, references] = await Promise.all([
-    ReadColumns(row.oid),
-    ReadIndexes(row.oid),
-    ReadReferences(row.oid),
-  ]);
   return {
     ...(await SummaryOf(row, KeyFrom(indexes, columns))),
     columns: columns.map((column) => DescribeColumn(column, relation)),

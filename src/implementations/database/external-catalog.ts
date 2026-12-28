@@ -58,7 +58,7 @@ interface RelationRow {
   readable: boolean;
 }
 
-interface Related {
+export interface Related {
   relid: number;
 }
 
@@ -69,7 +69,7 @@ const RELATION_SQL = `
   JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = $1 AND c.relkind IN ${RELATION_KINDS}`;
 
-const COLUMNS_SQL = `
+export const COLUMNS_SQL = `
   SELECT a.attrelid AS relid, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS native,
     b.typname, format_type(b.oid, NULL) AS "castType", b.typtype, b.typcategory AS category,
     e.typname AS element, a.attnotnull AS "notNull", a.atthasdef AS "hasDefault",
@@ -95,7 +95,7 @@ const COLUMNS_SQL = `
   WHERE a.attrelid = ANY($1::oid[]) AND a.attnum > 0 AND NOT a.attisdropped
   ORDER BY a.attrelid, a.attnum`;
 
-const INDEXES_SQL = `
+export const INDEXES_SQL = `
   SELECT x.indrelid AS relid, i.relname AS name, x.indisprimary AS primary, x.indisunique AS unique,
     m.amname = 'btree' AS btree,
     x.indisvalid AND x.indpred IS NULL AND x.indexprs IS NULL AS total,
@@ -143,7 +143,7 @@ function ServingIndexes(indexes: CatalogIndex[]): string[][] {
 }
 
 /** Each relation's rows of one catalog query over all of `oids`, in the query's order. */
-async function ReadByRelation<Row extends QueryResultRow & Related>(
+export async function ReadByRelation<Row extends QueryResultRow & Related>(
   sql: string,
   oids: number[],
 ): Promise<Map<number, Omit<Row, "relid">[]>> {
