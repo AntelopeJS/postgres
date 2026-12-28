@@ -101,9 +101,13 @@ function Qualified(functionName: string): string {
 /**
  * One trigger function: log what the transition tables hold, announce it, stop. It runs in the
  * session of whoever writes the table, so it sets the `search_path` its body is read under.
+ *
+ * That session keeps the plan of its first write, so an update of one row would have every later one
+ * pair its rows by a nested loop, whose cost grows with the square of their number. The other joins
+ * are as fast for one row, so the function plans no nested loop.
  */
 function TriggerFunction(functionName: string, insert: string): string {
-  return `CREATE OR REPLACE FUNCTION ${Qualified(functionName)}() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+  return `CREATE OR REPLACE FUNCTION ${Qualified(functionName)}() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET enable_nestloop = off AS $fn$
 BEGIN
 ${insert}
 ${NOTIFY}
