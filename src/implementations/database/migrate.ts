@@ -8,8 +8,12 @@ import { REGISTRY_SCHEMA } from "./utils";
 import type { SchemaModel } from "./fields";
 import { REGISTRY_STATEMENTS } from "./instances";
 import { GetOptions, type MigrationMode } from "../../config";
-import { CHANGE_LOG_STATEMENTS, TriggerStatements } from "./changes";
-import { GetPool } from "../../connection";
+import {
+  CHANGE_LOG_STATEMENTS,
+  TriggerStatements,
+  TriggersInstalledQuery,
+} from "./changes";
+import { GetPool, Query } from "../../connection";
 import { BuildSchemaPlan, CreateSchemaSql, type TablePlan } from "./ddl";
 import { PlanTable } from "./convergence";
 import {
@@ -31,6 +35,10 @@ interface SchemaChanges {
   alteredTables: string[];
   statements: string[];
   warnings: string[];
+}
+
+interface InstalledRow {
+  installed: boolean;
 }
 
 /**
@@ -124,6 +132,11 @@ async function InstallTriggers(
   tableId: string,
 ): Promise<void> {
   await EnsureRegistry();
+  const [installedSql, params] = TriggersInstalledQuery(schemaId, tableId);
+  const found = await Query<InstalledRow>(installedSql, params);
+  if (found.rows[0].installed) {
+    return;
+  }
   const schemaName = SchemaName(schemaId);
   const statements = TriggerStatements(schemaId, tableId);
   await RetryWhileLocked(() =>
@@ -139,6 +152,8 @@ async function InstallTriggers(
 
 /**
  * Puts the change-log triggers on a table, once per process however many feeds ask for them.
+ * When the table already holds all three as `TriggerStatements` writes them, it sends no DDL and
+ * takes no lock on the table, so a process started next to open writes does not hold them up.
  *
  * Installed the first time something watches a table rather than at convergence, because a trigger
  * installed at convergence taxes every write to every table forever whether or not anything ever
