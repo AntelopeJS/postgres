@@ -162,6 +162,7 @@ interface FeedState extends FencedFeed {
   target?: FeedTarget;
   plan?: FeedPlan;
   fenceDueAt: number;
+  polledAt: number;
   epoch?: number;
   buffer: Changes<unknown>[];
   end?: FeedEnd;
@@ -291,6 +292,7 @@ function Registered(reqId: number, env?: FeedEnvironment): FeedState {
     watermark: 0n,
     read: [],
     fenceDueAt: 0,
+    polledAt: Number.NEGATIVE_INFINITY,
     buffer: [],
     woken: false,
     failedPolls: 0,
@@ -341,16 +343,15 @@ function Wake(state: FeedState) {
 }
 
 /** Resolves on a notification for this feed, on the fallback interval, or on the feed ending. */
-function Waited(state: FeedState, options: ResolvedOptions): Promise<void> {
+function Waited(state: FeedState, fallbackMs: number): Promise<void> {
   if (state.woken) {
-    state.woken = false;
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
       state.wake = undefined;
       resolve();
-    }, options.changePollIntervalMs);
+    }, fallbackMs);
     timer.unref();
     state.wake = () => {
       clearTimeout(timer);
@@ -538,7 +539,16 @@ async function Advance(
       await Open(state, stages);
       continue;
     }
+    const quietMs =
+      state.polledAt + options.changePollIntervalMs - performance.now();
+    if (!state.full && quietMs > 0) {
+      await Waited(state, quietMs);
+      if (state.end) {
+        continue;
+      }
+    }
     state.woken = false;
+    state.polledAt = performance.now();
     await Promise.race([
       Poll(reqId, state, options).catch((err: unknown) => {
         Logger.Warn(POLL_FAILED, err);
@@ -548,7 +558,7 @@ async function Advance(
     ]);
     const isRetryDue = state.full && state.failedPolls < 2;
     if (state.buffer.length === EMPTY && !state.end && !isRetryDue) {
-      await Waited(state, options);
+      await Waited(state, options.changePollIntervalMs);
     }
   }
 }
