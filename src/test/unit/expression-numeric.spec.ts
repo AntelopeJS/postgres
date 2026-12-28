@@ -364,11 +364,15 @@ function RoundSql(operand: string): string {
   ).sql;
 }
 
+function HalfUp(sql: string): string {
+  return `(floor(${sql}) + CASE WHEN (${sql}) - floor(${sql}) >= 0.5 THEN 1 ELSE 0 END)`;
+}
+
 describe("round, ceil and floor", () => {
   it("rounds half up, so 2.5 is 3 and -2.5 is -2", () => {
     for (const probe of ROUNDING_PROBES) {
       expect(RoundSql(probe.operand), probe.operand).to.equal(
-        `(floor((${probe.operand}) + 0.5))`,
+        HalfUp(probe.operand),
       );
       expect(Math.round(Number(probe.operand)), probe.operand).to.equal(
         probe.value,
@@ -378,7 +382,7 @@ describe("round, ceil and floor", () => {
 
   it("emits the half-up spelling for a column, not round()", () => {
     const out = Compile((doc) => doc.key("age").round());
-    expect(out.sql).to.equal(`(floor((${AGE}) + 0.5))`);
+    expect(out.sql).to.equal(HalfUp(AGE));
     expect(out.sql).to.not.contain("round(");
     expect(out.type).to.equal(FLOAT);
   });

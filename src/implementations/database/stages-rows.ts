@@ -14,6 +14,7 @@ import { ClampToRange, INT4_MAX, Numeric, Predicate } from "./readings";
 import { FIRST_OPERAND, RequireOperand, SECOND_OPERAND } from "./stage";
 import {
   CurrentValue,
+  IsRepeatable,
   ScanColumns,
   type OrderTerm,
   type Relation,
@@ -59,12 +60,13 @@ const LOWEST_BOUND = 0;
 const HIGHEST_BOUND = INT4_MAX;
 
 /**
- * Bounds a row count above as well as below, and keeps an unreadable one unreadable.
- * The ceiling is `integer`'s, and the NULL guard is what stops a bound becoming `LIMIT 0`.
+ * Bounds a row count above as well as below, and reads an unreadable one or `NaN` as no bound.
+ * The ceiling is `integer`'s, and the guard is what stops a NULL bound becoming `LIMIT 0`. PostgreSQL
+ * orders `NaN` above every number, so without the guard it would clamp to that ceiling.
  */
 function ClampBound(sql: string): string {
   const clamped = ClampToRange(sql, LOWEST_BOUND, HIGHEST_BOUND);
-  return `CASE WHEN ${sql} IS NOT NULL THEN ${clamped} END`;
+  return `CASE WHEN ${sql} < 'NaN' THEN ${clamped} END`;
 }
 
 /**
@@ -82,12 +84,19 @@ function Bound(
 }
 
 /**
- * A condition over computed members, tested only on the rows that were there to compute them from.
+ * Filters on computed members, which are computed only for the rows that the earlier filters kept.
  * One `WHERE` promises no order, so without this a member could fail on a row an earlier filter
- * drops, as a number too large to double does.
+ * drops, as a number too large to double does. A condition too long to spell again guards nothing.
  */
-function ComputedUnder(under: string | undefined, condition: string): string {
-  return under ? `(CASE WHEN ${under} THEN ${condition} END)` : condition;
+function FilterMembers(relation: Relation, condition: string): void {
+  const under = relation.computedUnder;
+  relation.where.push(
+    under ? `(CASE WHEN ${under} THEN ${condition} END)` : condition,
+  );
+  const met = under ? `${under} AND ${condition}` : condition;
+  if (IsRepeatable(met)) {
+    relation.computedUnder = met;
+  }
 }
 
 /**
@@ -105,11 +114,11 @@ const FilterStage: PipelineStage = (relation, stage, context) => {
   ]);
   const predicate = RequireOperand(body, stage, FIRST_OPERAND);
   const condition = `(${Predicate(predicate).sql})`;
-  prepared.where.push(
-    row === prepared.source
-      ? condition
-      : ComputedUnder(prepared.computedUnder, condition),
-  );
+  if (row === prepared.source) {
+    prepared.where.push(condition);
+  } else {
+    FilterMembers(prepared, condition);
+  }
   return prepared;
 };
 

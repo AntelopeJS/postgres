@@ -165,7 +165,8 @@ function PolymorphicStage(
   });
 }
 
-const NEAREST_INTEGER: Rounding = (sql) => `(floor((${sql}) + ${HALF}))`;
+const NEAREST_INTEGER: Rounding = (sql) =>
+  `(floor(${sql}) + CASE WHEN (${sql}) - floor(${sql}) >= ${HALF} THEN 1 ELSE 0 END)`;
 const UPPER_INTEGER: Rounding = (sql) => `(ceil(${sql}))`;
 const LOWER_INTEGER: Rounding = (sql) => `(floor(${sql}))`;
 
@@ -216,9 +217,10 @@ const BitRshiftStage = BinaryStage((left, right, stage) => {
  * Three of these have a spelling that looks needlessly indirect and is not:
  *
  * - `mod` routes through `numeric` because `double precision` has no `%` operator at all.
- * - `round` is `floor(x + 0.5)` because PostgreSQL's `round(double precision)` is banker's
- *   rounding — `round(2.5)` is `2` — while the contract's callers assert `Math.round`.
- *   `round(x::numeric)` rounds half away from zero, which disagrees on negatives instead.
+ * - `round` goes up from `floor(x)` where a half or more is left, because PostgreSQL's
+ *   `round(double precision)` is banker's rounding — `round(2.5)` is `2` — while the contract's
+ *   callers assert `Math.round`. `round(x::numeric)` rounds half away from zero, which disagrees on
+ *   negatives instead, and `floor(x + 0.5)` adds before it floors, which a double can round up.
  * - the int32 reduction behind every bitwise stage takes the modulus of the *truncated* operand
  *   rather than casting to `bigint`, so it agrees with JavaScript's `ToInt32` well past the
  *   int32 range where a plain `::bigint` silently diverges. The agreement is exact for an
