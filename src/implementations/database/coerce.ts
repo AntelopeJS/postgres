@@ -305,8 +305,15 @@ function DefaultType(value: SqlType, def: SqlType): SqlType {
   return Unify(value, def);
 }
 
+/** Whether a default of null leaves a value as it is: a typed column spells every absence as NULL. */
+export function AnswersItself(value: Compiled, def: Compiled): boolean {
+  return (
+    def.sql === JSON_NULL && value.owned === true && !IsJsonBacked(value.type)
+  );
+}
+
 export function WithDefault(value: Compiled, def?: Compiled): Compiled {
-  if (!def) {
+  if (!def || AnswersItself(value, def)) {
     return value;
   }
   const type = DefaultType(value.type, def.type);

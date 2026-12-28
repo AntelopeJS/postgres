@@ -19,6 +19,8 @@ export interface Compiled {
   type: SqlType;
   /** The column underneath, in its own type, where `sql` reads it converted (external relations only). */
   native?: NativeOperand;
+  /** A bare column of a table the adapter owns, whose physical type is its declared one. */
+  owned?: boolean;
   /** What `sql` was assembled from, where it is a document or a list literal with a member. */
   parts?: CompiledParts;
 }

@@ -1,5 +1,5 @@
 import { type Compiled, QuoteLiteral } from "./sql";
-import { Cast, ParsesAs, WithDefault } from "./coerce";
+import { AnswersItself, Cast, ParsesAs, WithDefault } from "./coerce";
 import {
   type ArrayType,
   BOOL,
@@ -365,7 +365,7 @@ export function Defaulted(
   def: Compiled | undefined,
   subject: string,
 ): Compiled {
-  if (!def) {
+  if (!def || AnswersItself(value, def)) {
     return value;
   }
   return WithDefault(value, WrittenAs(def, value.type, subject));

@@ -144,7 +144,11 @@ export type ColumnAddress = (column: string, type: SqlType) => Compiled;
 
 /** A column of a real table row, which already is the type it was declared as. */
 export function AliasedColumns(alias: string): ColumnAddress {
-  return (column, type) => ({ sql: QualifiedColumn(alias, column), type });
+  return (column, type) => ({
+    sql: QualifiedColumn(alias, column),
+    type,
+    owned: true,
+  });
 }
 
 /**

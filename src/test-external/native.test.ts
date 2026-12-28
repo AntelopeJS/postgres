@@ -186,3 +186,45 @@ describe("inequality against an external column's own type", () => {
     });
   }
 });
+
+describe("a citext column of an external relation read with a default of null", () => {
+  const Clear = () => Native("DELETE FROM sales.w_accounts");
+
+  before(async function () {
+    this.timeout(REGISTRATION_TIMEOUT_MS);
+    sales = await RegisterSales();
+    await Clear();
+    await Table("w_accounts")
+      .insert([
+        { code: "c1", email: "Ann@x.io" },
+        { code: "c2", email: "ann@x.io" },
+      ])
+      .run();
+  });
+
+  after(Clear);
+
+  it("matches one spelling where a filter compares it", async () => {
+    const codes = await Table("w_accounts")
+      .filter((row) => row.key("email").default(null).eq("ann@x.io"))
+      .map((row) => row.key("code"))
+      .run();
+    expect(codes).to.deep.equal(["c2"]);
+  });
+
+  it("pairs each row with its own spelling where a join of two slices compares it", async () => {
+    const page = () => Table("w_accounts").orderBy("_id").slice(0, 10);
+    const pairs = await page()
+      .joinInner(
+        page(),
+        (left, right) =>
+          left.key("email").default(null).eq(right.key("email").default(null)),
+        (left, right) => [left.key("code"), right.key("code")],
+      )
+      .run();
+    expect(pairs).to.have.deep.members([
+      ["c1", "c1"],
+      ["c2", "c2"],
+    ]);
+  });
+});
