@@ -143,6 +143,21 @@ describe("registering an external schema", () => {
     );
   });
 
+  it("fails on the first broken table declared, after warning about the tables before it", async () => {
+    let message = "";
+    const warnings = await Logged("Warn", async () => {
+      message = await Refusal({
+        accounts: Table({ big_counter: "number" }),
+        contacts: Table({ nickname: "string" }),
+        absent: Table({ total: "number" }),
+      });
+    });
+    expect(message).to.contain("sales.contacts.nickname");
+    expect(warnings.filter((line) => line.includes("lossily"))).to.have.length(
+      1,
+    );
+  });
+
   it("does not warn about a declared index the database backs", async () => {
     const warnings = await Logged("Warn", () =>
       Register({ accounts: Table({ name: "string" }, { name: {} }) }),
@@ -241,15 +256,40 @@ describe("a column typed as a domain over another domain", () => {
     ));
 });
 
+describe("a declared table named past PostgreSQL's 63 bytes", () => {
+  const KEPT = "l".repeat(63);
+
+  it("reads the relation its first 63 bytes name", () =>
+    WithRelations(
+      [
+        `CREATE TABLE sales.${KEPT} (id int PRIMARY KEY, note text)`,
+        `GRANT SELECT ON sales.${KEPT} TO dms_client`,
+      ],
+      `DROP TABLE sales.${KEPT}`,
+      async () => {
+        await Register({ [`${KEPT}_beyond`]: Table({ note: "string" }) });
+        expect(KeyColumns(`${KEPT}_beyond`)).to.deep.equal(["id"]);
+      },
+    ));
+});
+
 describe("an external registration that a later call overtakes", () => {
+  const SHARED = "o".repeat(63);
   const SLOWER: SchemaDefinition = {
     accounts: Table({ id: "number" }),
     ...Object.fromEntries(
-      ["tags", "order_lines", "events", "raw_log", "contacts", "flags"].map(
-        (tableId) => [tableId, Table({})],
-      ),
+      Array.from({ length: 1000 }, (_, n) => [`${SHARED}${n}`, Table({})]),
     ),
   };
+
+  before(() =>
+    AsOwner(async (owner) => {
+      await owner.query(`CREATE TABLE sales.${SHARED} (id int PRIMARY KEY)`);
+      await owner.query(`GRANT SELECT ON sales.${SHARED} TO dms_client`);
+    }),
+  );
+
+  after(() => AsOwner((owner) => owner.query(`DROP TABLE sales.${SHARED}`)));
 
   it("does not replace the newer definition", async () => {
     await Promise.all([

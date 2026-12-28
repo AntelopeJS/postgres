@@ -10,7 +10,7 @@ import { QualifiedName } from "./identifier";
 import {
   type CatalogColumn,
   type CatalogRelation,
-  ReadRelation,
+  ReadRelations,
 } from "./external-catalog";
 import {
   type ColumnDescriptor,
@@ -26,6 +26,9 @@ interface DeclaredTable {
   table: TableDefinition;
   parsed: TableModel;
 }
+
+/** How many declared tables one read of the catalog covers. */
+const READ_CHUNK = 200;
 
 function PathOf(declared: DeclaredTable): string {
   return `${declared.schemaId}.${declared.tableId}`;
@@ -59,8 +62,10 @@ function KeylessAlias(declared: DeclaredTable): Error {
   );
 }
 
-async function ReadDeclared(declared: DeclaredTable): Promise<CatalogRelation> {
-  const relation = await ReadRelation(declared.schemaId, declared.tableId);
+function Declared(
+  declared: DeclaredTable,
+  relation: CatalogRelation | undefined,
+): CatalogRelation {
   if (!relation) {
     throw MissingRelation(declared);
   }
@@ -160,8 +165,11 @@ function WarnUnservedIndexes(
   }
 }
 
-async function DescribeTable(declared: DeclaredTable): Promise<TableModel> {
-  const relation = await ReadDeclared(declared);
+function DescribeTable(
+  declared: DeclaredTable,
+  found: CatalogRelation | undefined,
+): TableModel {
+  const relation = Declared(declared, found);
   const columns = ColumnsByName(relation);
   const fields = DescribeFields(declared, columns);
   const external: ExternalRelation = {
@@ -184,13 +192,21 @@ export async function DescribeExternalSchema(
   schema: SchemaDefinition,
   parsed: SchemaModel,
 ): Promise<SchemaModel> {
+  const declared = Object.entries(schema).map(([tableId, table]) => ({
+    schemaId,
+    tableId,
+    table,
+    parsed: parsed[tableId],
+  }));
   const models: SchemaModel = {};
-  for (const [tableId, table] of Object.entries(schema)) {
-    models[tableId] = await DescribeTable({
+  for (let start = 0; start < declared.length; start += READ_CHUNK) {
+    const chunk = declared.slice(start, start + READ_CHUNK);
+    const relations = await ReadRelations(
       schemaId,
-      tableId,
-      table,
-      parsed: parsed[tableId],
+      chunk.map((table) => table.tableId),
+    );
+    chunk.forEach((table, position) => {
+      models[table.tableId] = DescribeTable(table, relations[position]);
     });
   }
   return models;

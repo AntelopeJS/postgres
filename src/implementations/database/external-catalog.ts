@@ -1,3 +1,5 @@
+import type { QueryResultRow } from "pg";
+
 import { Query } from "../../connection";
 import { RELATION_KINDS } from "./external-access";
 
@@ -50,19 +52,25 @@ export interface CatalogRelation {
 }
 
 interface RelationRow {
+  ordinal: number;
   oid: number;
   kind: string;
   readable: boolean;
 }
 
+interface Related {
+  relid: number;
+}
+
 const RELATION_SQL = `
-  SELECT c.oid, c.relkind AS kind, has_table_privilege(c.oid, 'SELECT') AS readable
-  FROM pg_class c
+  SELECT d.ordinal::int AS ordinal, c.oid, c.relkind AS kind, has_table_privilege(c.oid, 'SELECT') AS readable
+  FROM unnest($2::name[]) WITH ORDINALITY d(name, ordinal)
+  JOIN pg_class c ON c.relname = d.name
   JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ${RELATION_KINDS}`;
+  WHERE n.nspname = $1 AND c.relkind IN ${RELATION_KINDS}`;
 
 const COLUMNS_SQL = `
-  SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS native,
+  SELECT a.attrelid AS relid, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS native,
     b.typname, format_type(b.oid, NULL) AS "castType", b.typtype, b.typcategory AS category,
     e.typname AS element, a.attnotnull AS "notNull", a.atthasdef AS "hasDefault",
     a.attgenerated <> '' AS generated, a.attidentity AS identity,
@@ -84,11 +92,11 @@ const COLUMNS_SQL = `
   ) resolved ON true
   JOIN pg_type b ON b.oid = resolved.oid
   LEFT JOIN pg_type e ON e.oid = b.typelem AND b.typcategory = 'A'
-  WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
-  ORDER BY a.attnum`;
+  WHERE a.attrelid = ANY($1::oid[]) AND a.attnum > 0 AND NOT a.attisdropped
+  ORDER BY a.attrelid, a.attnum`;
 
 const INDEXES_SQL = `
-  SELECT i.relname AS name, x.indisprimary AS primary, x.indisunique AS unique,
+  SELECT x.indrelid AS relid, i.relname AS name, x.indisprimary AS primary, x.indisunique AS unique,
     m.amname = 'btree' AS btree,
     x.indisvalid AND x.indpred IS NULL AND x.indexprs IS NULL AS total,
     NOT EXISTS (
@@ -105,8 +113,8 @@ const INDEXES_SQL = `
   FROM pg_index x
   JOIN pg_class i ON i.oid = x.indexrelid
   JOIN pg_am m ON m.oid = i.relam
-  WHERE x.indrelid = $1
-  ORDER BY i.relname`;
+  WHERE x.indrelid = ANY($1::oid[])
+  ORDER BY x.indrelid, i.relname`;
 
 /** A unique index that names a row as a primary key does: total, and over `NOT NULL` columns. */
 function IsCandidateKey(index: CatalogIndex): boolean {
@@ -134,39 +142,73 @@ function ServingIndexes(indexes: CatalogIndex[]): string[][] {
     .map((index) => index.columns);
 }
 
-/**
- * Reads a relation's columns, key and indexes out of `pg_catalog`, or nothing when the schema has
- * no relation of that name. Only the catalog is read, which a role with `USAGE` on the schema may.
- */
+/** Each relation's rows of one catalog query over all of `oids`, in the query's order. */
+async function ReadByRelation<Row extends QueryResultRow & Related>(
+  sql: string,
+  oids: number[],
+): Promise<Map<number, Omit<Row, "relid">[]>> {
+  const byRelation = new Map<number, Omit<Row, "relid">[]>(
+    oids.map((oid) => [oid, []]),
+  );
+  for (const { relid, ...row } of (await Query<Row>(sql, [oids])).rows) {
+    byRelation.get(relid)?.push(row);
+  }
+  return byRelation;
+}
+
 export async function ReadColumns(oid: number): Promise<CatalogColumn[]> {
-  return (await Query<CatalogColumn>(COLUMNS_SQL, [oid])).rows;
+  return (
+    (await ReadByRelation<CatalogColumn & Related>(COLUMNS_SQL, [oid])).get(
+      oid,
+    ) ?? []
+  );
 }
 
 export async function ReadIndexes(oid: number): Promise<CatalogIndex[]> {
-  return (await Query<CatalogIndex>(INDEXES_SQL, [oid])).rows;
+  return (
+    (await ReadByRelation<CatalogIndex & Related>(INDEXES_SQL, [oid])).get(
+      oid,
+    ) ?? []
+  );
 }
 
-export async function ReadRelation(
+/**
+ * Reads the relation the schema has under each of `relationNames`, at the same position: its
+ * columns, key and indexes out of `pg_catalog`, or nothing when the schema has no relation of that
+ * name. Three queries read them all, and only the catalog, which a role with `USAGE` on the schema
+ * may read.
+ */
+export async function ReadRelations(
   schemaName: string,
-  relationName: string,
-): Promise<CatalogRelation | undefined> {
+  relationNames: string[],
+): Promise<(CatalogRelation | undefined)[]> {
   const found = await Query<RelationRow>(RELATION_SQL, [
     schemaName,
-    relationName,
+    relationNames,
   ]);
-  if (found.rows.length === 0) {
-    return undefined;
+  const oids = found.rows.map((relation) => relation.oid);
+  const columns = await ReadByRelation<CatalogColumn & Related>(
+    COLUMNS_SQL,
+    oids,
+  );
+  const indexes = await ReadByRelation<CatalogIndex & Related>(
+    INDEXES_SQL,
+    oids,
+  );
+  const relations: (CatalogRelation | undefined)[] = relationNames.map(
+    () => undefined,
+  );
+  for (const relation of found.rows) {
+    const served = indexes.get(relation.oid) ?? [];
+    const key = KeyOf(served);
+    relations[relation.ordinal - 1] = {
+      kind: relation.kind,
+      readable: relation.readable,
+      columns: columns.get(relation.oid) ?? [],
+      key: key?.columns,
+      keyName: key?.name,
+      indexes: ServingIndexes(served),
+    };
   }
-  const relation = found.rows[0];
-  const columns = await ReadColumns(relation.oid);
-  const indexes = await ReadIndexes(relation.oid);
-  const key = KeyOf(indexes);
-  return {
-    kind: relation.kind,
-    readable: relation.readable,
-    columns,
-    key: key?.columns,
-    keyName: key?.name,
-    indexes: ServingIndexes(indexes),
-  };
+  return relations;
 }
