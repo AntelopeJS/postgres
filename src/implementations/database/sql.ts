@@ -88,6 +88,11 @@ export class ParamCollector {
   public all(): ParamValue[] {
     return [...this.values];
   }
+
+  /** Forgets every value added after the first `count`, for a fragment compiled over again. */
+  public truncate(count: number): void {
+    this.values.length = count;
+  }
 }
 
 export function QuoteIdentifier(name: string): string {

@@ -105,9 +105,11 @@ function FilterMembers(relation: Relation, condition: string): void {
 
 /**
  * Binds the predicate to the relation's own source rather than to a materialized document, which
- * is what keeps `filter((doc) => doc.key("age").gt(25))` reading a btree-indexed column.
+ * is what keeps `filter((doc) => doc.key("age").gt(25))` reading a btree-indexed column. A
+ * predicate that reads a mapped record whole wraps it, so that its document is built once.
  */
 const FilterStage: PipelineStage = (relation, stage, context) => {
+  const params = context.params.all().length;
   const { relation: prepared, row } = PrepareRow(
     relation,
     WHERE_BLOCKERS,
@@ -117,6 +119,15 @@ const FilterStage: PipelineStage = (relation, stage, context) => {
     row,
   ]);
   const predicate = RequireOperand(body, stage, FIRST_OPERAND);
+  const record = relation.mappedRecord;
+  if (
+    record &&
+    row === relation.members &&
+    predicate.sql.includes(record.sql)
+  ) {
+    context.params.truncate(params);
+    return FilterStage({ ...relation, members: undefined }, stage, context);
+  }
   const condition = `(${Predicate(predicate).sql})`;
   if (row === prepared.source) {
     prepared.where.push(condition);

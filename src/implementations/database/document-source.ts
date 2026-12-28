@@ -40,14 +40,14 @@ export type Overlay = ReadonlyMap<string, Compiled | undefined>;
 export class OverlayRowSource extends JsonRowSource {
   public constructor(
     document: Compiled,
-    private readonly below: RowSource,
+    private readonly below: RowSource | undefined,
     private readonly overlay: Overlay,
   ) {
     super(document);
   }
 
   public field(name: string, def?: Compiled): Compiled {
-    if (!this.overlay.has(name)) {
+    if (this.below && !this.overlay.has(name)) {
       return this.below.field(name, def);
     }
     const member = this.overlay.get(name);
