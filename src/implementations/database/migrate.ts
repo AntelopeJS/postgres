@@ -2,7 +2,7 @@ import { DatabaseError, type Pool, type PoolClient } from "pg";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../logger";
-import { ReadTable } from "./introspect";
+import { ReadTables } from "./introspect";
 import { SchemaName, TableName } from "./identifier";
 import { REGISTRY_SCHEMA } from "./utils";
 import type { SchemaModel } from "./fields";
@@ -221,8 +221,10 @@ async function PlanSchema(
     statements: SeedStatements(schemaName),
     warnings: [],
   };
-  for (const plan of plans) {
-    const actual = await ReadTable(client, schemaName, plan.table);
+  const names = plans.map((plan) => plan.table);
+  const actuals = await ReadTables(client, schemaName, names);
+  for (const [position, plan] of plans.entries()) {
+    const actual = actuals[position];
     const table = PlanTable(schemaName, plan, actual, mode);
     if (actual.columns.length > 0 && table.statements.length > 0) {
       merged.alteredTables.push(plan.table);
