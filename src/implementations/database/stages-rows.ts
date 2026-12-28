@@ -5,8 +5,9 @@ import { OptionsOf } from "./utils";
 
 import type { Compiled } from "./sql";
 import { Cast, Widen } from "./coerce";
-import type { SqlType } from "./types";
-import { NamedField } from "./row-source";
+import { KeyTypesOf, type SqlType } from "./types";
+import { NamedField, type StoredDocument } from "./row-source";
+import { HeldTypes, SideColumns, UnionRowSource } from "./union-source";
 import type { DecodingContext } from "./context";
 import { DecodeFunction, DecodeValue, RecordedLambda } from "./value";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
@@ -19,9 +20,12 @@ import {
   type OrderTerm,
   type Relation,
   SetProjection,
+  UnionRelation,
   ValueRelation,
 } from "./relation";
 import {
+  HasFlag,
+  Nested,
   Prepare,
   PrepareRow,
   type RelationFlag,
@@ -154,6 +158,16 @@ const OrderByStage: PipelineStage = (relation, stage, context) => {
   return prepared;
 };
 
+/**
+ * Closes a bound over the rows of a union, so that whatever follows runs for the rows it kept alone.
+ * PostgreSQL would otherwise build a document, or run a lookup, for every row it sorts.
+ */
+function Bounded(relation: Relation, context: DecodingContext): Relation {
+  return relation.source instanceof UnionRowSource
+    ? Nested(relation, context)
+    : relation;
+}
+
 const SliceStage: PipelineStage = (relation, stage, context) => {
   const prepared = Prepare(relation, BOUND_BLOCKERS, context);
   prepared.offset = Bound(stage, FIRST_OPERAND, context);
@@ -164,7 +178,7 @@ const SliceStage: PipelineStage = (relation, stage, context) => {
   if (IsNumber(count)) {
     prepared.atMost = count;
   }
-  return prepared;
+  return Bounded(prepared, context);
 };
 
 const NthStage: PipelineStage = (relation, stage, context) => {
@@ -172,7 +186,7 @@ const NthStage: PipelineStage = (relation, stage, context) => {
   prepared.offset = Bound(stage, FIRST_OPERAND, context);
   prepared.limit = SINGLE_ROW;
   prepared.single = true;
-  return prepared;
+  return Bounded(prepared, context);
 };
 
 const CONCATENATION = "UNION ALL";
@@ -207,18 +221,47 @@ function Concatenated(stage: QueryStage, context: DecodingContext): Relation {
   return context.relation(other.build());
 }
 
+function Concatenation(left: string, right: string): string {
+  return `((${left}) ${CONCATENATION} (${right}))`;
+}
+
+/** The columns behind a side's documents, unless it dedups them, which only the documents can tell. */
+function StoredSide({ relation }: UnionSide): StoredDocument | undefined {
+  return HasFlag(relation, ["distinct"])
+    ? undefined
+    : relation.source.stored?.();
+}
+
 /**
- * Concatenates two streams, keeping every row of both, as an ordinary value-mode relation.
- * The type is the {@link Widen} of the two sides, since each row carries only its own side's keys.
+ * Concatenates two streams, keeping every row of both.
+ *
+ * Two sides that read their rows out of columns stay in columns, so that a later stage reads a key
+ * without building the document of every row; any other pair is an ordinary value-mode relation. The
+ * type is the {@link Widen} of the two sides, since each row carries only its own side's keys.
  */
 const UnionStage: PipelineStage = (relation, stage, context) => {
   const left = Sided(relation);
   const right = Sided(Concatenated(stage, context));
   const type = Widen(left.value.type, right.value.type);
-  return ValueRelation(
-    `((${Materialize(left, type)}) ${CONCATENATION} (${Materialize(right, type)}))`,
-    context.nextAlias(),
-    type,
+  const alias = context.nextAlias();
+  const [leftRow, rightRow] = [StoredSide(left), StoredSide(right)];
+  const declared = KeyTypesOf(type);
+  if (!leftRow || !rightRow || !declared) {
+    const from = Concatenation(
+      Materialize(left, type),
+      Materialize(right, type),
+    );
+    return ValueRelation(from, alias, type);
+  }
+  const held = HeldTypes([leftRow, rightRow]);
+  const from = Concatenation(
+    Render(left.relation, SideColumns(leftRow, held)),
+    Render(right.relation, SideColumns(rightRow, held)),
+  );
+  return UnionRelation(
+    from,
+    alias,
+    new UnionRowSource(alias, { declared, held }),
   );
 };
 

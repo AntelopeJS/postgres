@@ -5,7 +5,12 @@ import { OptionsOf } from "./utils";
 import { type Compiled, Filtered } from "./sql";
 import { AsFloat, Numeric, ORDERED_KINDS } from "./readings";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
-import { CurrentValue, type Relation, SetProjection } from "./relation";
+import {
+  CurrentValue,
+  OutputValue,
+  type Relation,
+  SetProjection,
+} from "./relation";
 import { DiscardOrder, Prepare, type RelationFlag } from "./render";
 import { IsString } from "./guards";
 
@@ -224,10 +229,11 @@ const DistinctStage: PipelineStage = (relation, stage, context) => {
   const prepared = Prepare(relation, DISTINCT_BLOCKERS, context);
   prepared.distinct = true;
   const field = NamedField(stage);
-  if (field === undefined) {
-    return prepared;
+  if (field !== undefined) {
+    return SetProjection(prepared, prepared.source.field(field));
   }
-  return SetProjection(prepared, prepared.source.field(field));
+  const value = OutputValue(prepared);
+  return value ? SetProjection(prepared, value) : prepared;
 };
 
 /**

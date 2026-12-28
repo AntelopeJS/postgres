@@ -47,11 +47,21 @@ export interface RowSource {
    * `_id` being non-null is the test, which holds for every row of a table the adapter owns.
    */
   presence?(): string;
+  /** What {@link toJson} assembles, for a source that reads its members out of columns. */
+  stored?(): StoredDocument;
 }
 
 export interface DocumentMember extends Compiled {
   name: string;
 }
+
+/** A row's document before it is assembled: each member where it is stored, and the jsonb merged last. */
+export interface StoredDocument {
+  members: DocumentMember[];
+  overflow: string;
+}
+
+const EMPTY_DOCUMENT = "'{}'::jsonb";
 
 const DEFAULT_INSTANCE_SQL = QuoteLiteral(DEFAULT_INSTANCE_ID);
 
@@ -174,6 +184,19 @@ export function LoggedColumns(row: string): ColumnAddress {
   };
 }
 
+/** A column's value, except in a row whose overflow document also holds the key: that one's value. */
+export function UnlessKept(
+  column: Compiled,
+  overflow: string,
+  name: string,
+): Compiled {
+  const kept: Compiled = { sql: JsonKey(overflow, name), type: OPAQUE };
+  return {
+    sql: `(CASE WHEN ${kept.sql} IS NULL THEN ${column.sql} ELSE ${Cast(kept, column.type).sql} END)`,
+    type: column.type,
+  };
+}
+
 export class ColumnRowSource implements RowSource {
   public constructor(
     private readonly address: ColumnAddress,
@@ -233,14 +256,7 @@ export class ColumnRowSource implements RowSource {
     if (!DocumentKeys(this.table).includes(name)) {
       return column;
     }
-    const kept: Compiled = {
-      sql: JsonKey(this.overflow(), name),
-      type: OPAQUE,
-    };
-    return {
-      sql: `(CASE WHEN ${kept.sql} IS NULL THEN ${column.sql} ELSE ${Cast(kept, column.type).sql} END)`,
-      type: column.type,
-    };
+    return UnlessKept(column, this.overflow(), name);
   }
 
   public dynamicField(key: Compiled, def?: Compiled): Compiled {
@@ -258,9 +274,16 @@ export class ColumnRowSource implements RowSource {
     }));
   }
 
+  public stored(): StoredDocument {
+    return {
+      members: this.members(),
+      overflow: `COALESCE(${this.overflow()}, ${EMPTY_DOCUMENT})`,
+    };
+  }
+
   public toJson(): Compiled {
-    const overflow = `COALESCE(${this.overflow()}, '{}'::jsonb)`;
-    return BuildDocument(this.members(), overflow);
+    const { members, overflow } = this.stored();
+    return BuildDocument(members, overflow);
   }
 
   public keyTypes(): KeyTypes {
@@ -320,7 +343,7 @@ export class JsonRowSource implements RowSource {
     );
   }
 
-  private fieldType(name: string): SqlType {
+  protected fieldType(name: string): SqlType {
     const keyTypes = this.keyTypes();
     if (!keyTypes || !Object.hasOwn(keyTypes, name)) {
       return OPAQUE;
@@ -519,6 +542,10 @@ export class ExternalRowSource implements RowSource {
       name,
       ...this.field(name),
     }));
+  }
+
+  public stored(): StoredDocument {
+    return { members: this.members(), overflow: EMPTY_DOCUMENT };
   }
 
   public toJson(): Compiled {

@@ -302,6 +302,26 @@ describe("the _id of relations without a single-column primary key", () => {
   }
 });
 
+describe("a union of external relations", () => {
+  before(async function () {
+    this.timeout(REGISTRATION_TIMEOUT_MS);
+    sales = await RegisterSales();
+  });
+
+  it("answers a row that has no key, where an outer join matched it", async () => {
+    const log = () => sales.instance().table("raw_log");
+    const rows = await log()
+      .filter((row) => row.key("msg").eq("r1"))
+      .join(
+        log().union(sales.instance().table("daily_signups")),
+        (left, right) => left.key("msg").eq(right.key("msg")),
+        (_left, right) => ({ right }),
+      )
+      .run();
+    expect(rows.map((row) => row.right?.msg)).to.deep.equal(["r1"]);
+  });
+});
+
 describe("instances over an external relation", () => {
   before(async function () {
     this.timeout(REGISTRATION_TIMEOUT_MS);

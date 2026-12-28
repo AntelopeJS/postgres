@@ -19,6 +19,7 @@ import {
   OverlayRowSource,
   RecordRowSource,
 } from "./document-source";
+import { UnionRowSource } from "./union-source";
 
 /** The single column a value-mode relation projects, and the key its rows are decoded from. */
 export const OUTPUT_COLUMN = "value";
@@ -88,7 +89,7 @@ export interface JoinClause {
  * An unrendered `SELECT`, and the accumulator the pipeline folds over.
  *
  * `from` is already-rendered FROM text — a qualified table, a parenthesised subselect or a
- * union — so the three cases share one spelling, with `alias` always emitted. `projection`
+ * union — so the three cases share one spelling, with `alias` always emitted. {@link OutputValue}
  * discriminates the two output modes: absent selects the physical columns and decodes rows,
  * present selects one {@link OUTPUT_COLUMN} and decodes values.
  *
@@ -288,6 +289,15 @@ export function ValueRelation(
   });
 }
 
+/** A relation over the rows of a union, which answers their documents and reads their columns. */
+export function UnionRelation(
+  from: string,
+  alias: string,
+  source: UnionRowSource,
+): Relation {
+  return NewRelation({ from, alias, source });
+}
+
 /** A value-mode relation yielding a document built over the columns of already-rendered FROM text. */
 export function RecordRelation(
   from: string,
@@ -359,6 +369,13 @@ export function SetPlainProjection(
   const projected = SetProjection(relation, value);
   projected.projectedFrom = source;
   return projected;
+}
+
+/** The one value each row answers, or nothing for a row-mode relation, which answers its columns. */
+export function OutputValue(relation: Relation): Compiled | undefined {
+  return relation.source instanceof UnionRowSource
+    ? CurrentValue(relation)
+    : relation.projection;
 }
 
 /** What the relation currently yields, materialized — the operand of a field-less stage. */
