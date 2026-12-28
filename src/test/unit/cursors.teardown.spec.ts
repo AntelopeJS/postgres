@@ -290,7 +290,7 @@ describe("the cursor registry", () => {
     };
     const openHeld = Requesting(held, [Rows(1, 2, 3), Rows(4, 5, 6)]);
     expect(await Read(heldId, openHeld)).to.deep.equal([1, 2, 3]);
-    await CloseAllCursors();
+    await SettleBeforeDisconnect(() => Promise.resolve());
     if (!late) {
       throw new Error(NEVER_ARRIVED);
     }
@@ -300,6 +300,16 @@ describe("the cursor registry", () => {
     expect(arriving.statements).to.deep.equal([]);
     expect(held.acquires).to.equal(1);
     expect(held.releases).to.equal(1);
+  });
+
+  it("opens nothing for a read that arrives while the pool is ending, where a client taken then keeps it from ending", async () => {
+    const log = Recorder();
+    let late: unknown[] | undefined;
+    await SettleBeforeDisconnect(async () => {
+      late = await Read(NextReqId(), Requesting(log, [Rows(1, 2, 3)]));
+    });
+    expect(late).to.deep.equal([]);
+    expect(log.acquires).to.equal(0);
   });
 
   it("counts a cursor whose teardown is still on the wire as checked out", async () => {
