@@ -254,11 +254,28 @@ export function AssertConnected(): void {
   GetPool();
 }
 
-export function Query<T extends QueryResultRow = QueryResultRow>(
+/**
+ * Runs one statement on a pooled client, and keeps that client after an integrity constraint
+ * violation (SQLSTATE class `23`): PostgreSQL raises that class only at `ERROR`, which ends the
+ * statement and leaves the session idle. Every other failure discards the client.
+ *
+ * The statement must not open, end or abort a transaction (`BEGIN`, `COMMIT`, `SAVEPOINT`…): a
+ * client kept inside a failed transaction would refuse its next statement with `25P02`.
+ */
+export async function Query<T extends QueryResultRow = QueryResultRow>(
   sql: string,
   params?: unknown[],
 ): Promise<QueryResult<T>> {
-  return GetPool().query<T>(sql, params);
+  const client = await AcquireClient();
+  let isBroken = false;
+  try {
+    return await client.query<T>(sql, params);
+  } catch (err) {
+    isBroken = !(err instanceof DatabaseError && err.code?.startsWith("23"));
+    throw err;
+  } finally {
+    client.release(isBroken);
+  }
 }
 
 function IsSharedMemoryFull(err: DatabaseError): boolean {
@@ -358,8 +375,8 @@ export function GuardHeldClient(client: PoolClient): PoolClient {
 /**
  * Takes a client out of the pool for the caller to own.
  *
- * Used by cursors, which need a stable session for the lifetime of the
- * transaction holding them, and by the migration planner. The caller is
+ * Used by {@link Query} for one statement, by cursors, which need a stable session for the
+ * lifetime of the transaction holding them, and by the migration planner. The caller is
  * responsible for releasing it.
  *
  * Every borrowed client is handed back guarded — see `GuardHeldClient`, which owns why a client

@@ -178,6 +178,52 @@ describe("duplicate keys", () => {
   });
 });
 
+describe("a refused duplicate _id", () => {
+  let schema: Schema<Tables>;
+
+  beforeEach(async () => {
+    schema = await Fresh("duplicate_keys");
+  });
+
+  it("keeps the connection it ran on, and a connection after any other error is replaced, where every error discarded it or none did", async () => {
+    const backend = async () =>
+      (await Query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]
+        ?.pid;
+    await Accounts(schema)
+      .insert(Row("a", "a@x", 1))
+      .run();
+    const refused = await backend();
+    await expectDuplicate(
+      Accounts(schema).insert(Row("a", "other@x", 2)),
+      "_id",
+      ["_id"],
+    );
+    expect(await backend()).to.equal(refused);
+    expect(await Accounts(schema).get("a").run()).to.include({ email: "a@x" });
+    const failed = await backend();
+    await Query("SELECT 'x'::int").catch(() => undefined);
+    expect(await backend()).to.not.equal(failed);
+  });
+
+  it("is recognised by the key the server names, where an index keyed (_instance, _id) under another name or a value spelling that key is misread", async () => {
+    const table = `${QuoteIdentifier(SchemaName("duplicate_keys"))}.accounts`;
+    await Query(`ALTER TABLE ${table} DROP CONSTRAINT accounts_pkey`);
+    await Query(
+      `CREATE UNIQUE INDEX row_identity ON ${table} (_instance, _id)`,
+    );
+    await Query(`CREATE UNIQUE INDEX foreign_team ON ${table} (team)`);
+    const spelled = { ...Row("a", "a@x", 1), team: "(_instance, _id)=(" };
+    await Accounts(schema).insert(spelled).run();
+    await expectDuplicate(Accounts(schema).insert(Row("a", "b@x", 2)), "_id", [
+      "_id",
+    ]);
+    const foreign = await Refusal(
+      Accounts(schema).insert({ ...spelled, _id: "b", email: "b@x", seat: 2 }),
+    );
+    expect(IsDuplicateKeyError(foreign)).to.equal(false);
+  });
+});
+
 describe("upserting a batch of rows with different fields", () => {
   it("keeps the fields an upserted row is silent about, whatever the fields are called", async () => {
     const schemaId = "comma_fields";
