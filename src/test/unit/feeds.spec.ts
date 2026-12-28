@@ -143,7 +143,9 @@ describe("a change feed's watermark", () => {
     await Feed(async (reqId) => {
       await Step(reqId, read);
       await Promise.race([
-        Step(reqId, read),
+        WithOptions({ changePollIntervalMs: QUICK_POLL_MS }, () =>
+          Step(reqId, read),
+        ),
         new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
       ]);
       expect(asked[1].params[4]).to.equal(Settled(7));
@@ -163,7 +165,9 @@ describe("a change feed's watermark", () => {
     await Feed(async (reqId) => {
       await Step(reqId, read);
       await Promise.race([
-        Step(reqId, read),
+        WithOptions({ changePollIntervalMs: QUICK_POLL_MS }, () =>
+          Step(reqId, read),
+        ),
         new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
       ]);
       expect(asked[2].params[3]).to.equal("17");
