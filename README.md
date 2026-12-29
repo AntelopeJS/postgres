@@ -101,16 +101,7 @@ Unlike the document-store backends, this module turns schema field declarations 
 - [Database](https://interfaces.antelopejs.com/docs/database) is the `@antelopejs/interface-database` contract that this module implements.
 - [Configuration](https://framework.antelopejs.com/docs/concepts/configuration) covers module sources, `config` blocks and config variables in `antelope.config.ts`.
 
-This repository documents what is specific to the PostgreSQL backend:
-
-|                                                |                                                                                                                                                   |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Storage and schema](./docs/storage.md)        | What a registered schema becomes in the database, the field-type table, what reaches an index, and how registration converges                     |
-| [Configuration](./docs/configuration.md)       | Every option `construct` accepts                                                                                                                  |
-| [External mode](./docs/external-mode.md)       | Reading tables the module did not create, in a database it does not own                                                                           |
-| [Change feeds](./docs/change-feeds.md)         | `changes()`, its ordering guarantee, its retention contract and its blind spots                                                                   |
-| [Errors and refusals](./docs/errors.md)        | Everything the module refuses, with the message it refuses by                                                                                     |
-| [Behaviour worth knowing](./docs/behaviour.md) | Things that answer rather than throw, where the answer may surprise you, including where this backend differs from the MongoDB and RethinkDB ones |
+This repository's [documentation index](./docs/README.md) lists the pages specific to the PostgreSQL backend.
 
 ## Compatibility
 

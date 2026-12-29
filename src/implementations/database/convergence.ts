@@ -54,7 +54,7 @@ export interface ActualTable {
  * for a GIN index over a column becoming `text` does not exist. The retype rewrites the table under
  * an exclusive lock anyway, so dropping the obsolete indexes first costs no availability.
  */
-export interface ConvergencePlan {
+interface ConvergencePlan {
   statements: string[];
   indexStatements: string[];
   warnings: string[];
@@ -64,13 +64,7 @@ const DESTRUCTIVE: MigrationMode = "destructive";
 const CAST_PIVOT_TYPE = PhysicalType(TEXT);
 const JSON_TYPE = PhysicalType(OPAQUE);
 
-const CANONICAL_TYPES = new Map([
-  ["text", "text"],
-  ["double precision", "double precision"],
-  ["boolean", "boolean"],
-  ["timestamptz", "timestamp with time zone"],
-  ["jsonb", "jsonb"],
-]);
+const CANONICAL_TYPES = new Map([["timestamptz", "timestamp with time zone"]]);
 
 function Canonical(type: string): string {
   return CANONICAL_TYPES.get(type) ?? type;

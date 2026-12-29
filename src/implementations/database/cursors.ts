@@ -166,11 +166,10 @@ function PendingReqIds(): number[] {
 /** Records an ending and drops the oldest; only a state that holds nothing is ever queued. */
 function Forget(reqId: number) {
   retired.push(reqId);
-  while (retired.length > REMEMBERED_ENDINGS) {
-    const dropped = retired.shift();
-    if (dropped === undefined) {
-      break;
-    }
+  for (const dropped of retired.splice(
+    0,
+    retired.length - REMEMBERED_ENDINGS,
+  )) {
     cursors.delete(dropped);
     Evicted(dropped);
   }

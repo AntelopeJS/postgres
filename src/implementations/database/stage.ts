@@ -32,14 +32,14 @@ export type StageHandler = (
 
 export type StageMap = Record<string, StageHandler>;
 
-export type ValueStage = (
+type ValueStage = (
   value: Compiled,
   args: readonly (Compiled | undefined)[],
   stage: QueryStage,
   context: DecodingContext,
 ) => Compiled;
 
-export type RawValueStage = (
+type RawValueStage = (
   value: Compiled,
   stage: QueryStage,
   context: DecodingContext,
@@ -111,11 +111,8 @@ export function RequireOperand(
  * where an identifier or a `text[]` was wanted, so every stage taking a field list — `obj_has`,
  * `pluck`, `without` — reads it through here and is written as a raw stage.
  */
-export function FieldNames(
-  stage: QueryStage,
-  index: number = FIRST_OPERAND,
-): string[] {
-  const fields: unknown = stage.args[index];
+export function FieldNames(stage: QueryStage): string[] {
+  const fields: unknown = stage.args[FIRST_OPERAND];
   const named = Array.isArray(fields) && fields.every(IsString);
   if (!named) {
     throw new Error(`Stage '${stage.stage}' requires a list of field names`);

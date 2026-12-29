@@ -146,10 +146,11 @@ export async function NamedRow(relation: string): Promise<RelationRow> {
   return row;
 }
 
-function Selected(
+/** The catalog columns the request asked for, refusing any name the relation does not have. */
+export function RequestedColumns(
   columns: CatalogColumn[],
   request: ProfileRequest,
-): ProfiledColumn[] {
+): CatalogColumn[] {
   const unknown = (request.columns ?? []).filter(
     (name) => !columns.some((column) => column.name === name),
   );
@@ -158,12 +159,9 @@ function Selected(
       `Relation '${request.relation}' has no column ${unknown.join(", ")}`,
     );
   }
-  return columns
-    .filter(
-      (column) => !request.columns || request.columns.includes(column.name),
-    )
-    .map(Profiled)
-    .filter((column): column is ProfiledColumn => column !== undefined);
+  return columns.filter(
+    (column) => !request.columns || request.columns.includes(column.name),
+  );
 }
 
 /** Everything a profile needs from the catalog, read before its transaction opens. */
@@ -195,7 +193,9 @@ async function PlanProfile(request: ProfileRequest): Promise<ProfilePlan> {
     row,
     estimate: estimatedRows,
     source: SourceFor(row, estimatedRows),
-    columns: Selected(columns, request),
+    columns: RequestedColumns(columns, request)
+      .map(Profiled)
+      .filter((column): column is ProfiledColumn => column !== undefined),
     outgoing,
     inbound: await Inbound(
       referenceRows
