@@ -12,6 +12,7 @@ import { ParseSchema } from "../implementations/database/fields";
 import { QuoteIdentifier } from "../implementations/database/sql";
 import { ConvergeTables } from "../implementations/database/migrate";
 import { BuildIndexes } from "../implementations/database/index-phase";
+import { WaitForIndexes } from "../implementations/database/schema";
 import {
   QualifiedName,
   SchemaName,
@@ -74,6 +75,20 @@ export async function Sync(
 export async function Reset(schemaId: string): Promise<void> {
   const name = QuoteIdentifier(SchemaName(schemaId));
   await Query(`DROP SCHEMA IF EXISTS ${name} CASCADE`);
+}
+
+/** Registers a schema, waits for its indexes, and creates each named instance. */
+export async function DefineSchema<T>(
+  schemaId: string,
+  definition: SchemaDefinition,
+  instances: readonly string[] = [],
+): Promise<Schema<T>> {
+  const schema = new Schema<T>(schemaId, definition);
+  await WaitForIndexes(schemaId);
+  for (const instance of instances) {
+    await schema.createInstance(instance).run();
+  }
+  return schema;
 }
 
 export function Items(schemaId: string): string {

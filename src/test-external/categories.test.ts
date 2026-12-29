@@ -5,7 +5,6 @@ import {
   type RelationProfile,
 } from "@antelopejs/interface-database-catalog";
 
-import type { RelationRow } from "../implementations/database/external-access";
 import { SourceFor } from "../implementations/database/external-sample";
 import { BIG_EVENTS_ROWS } from "./fixture";
 import { Received } from "./received";
@@ -47,22 +46,8 @@ function CategoriesOf(profile: RelationProfile, column: string): Categories {
     : { values: [], other: 0 };
 }
 
-function Relation(name: string): RelationRow {
-  return {
-    oid: 0,
-    schema: "sales",
-    name,
-    kind: "r",
-    readable: true,
-    someColumns: false,
-    insert: false,
-    update: false,
-    delete: false,
-    analyzed: false,
-    statistics: null,
-    liveTuples: null,
-    comment: null,
-  };
+function Relation(name: string) {
+  return { schema: "sales", name, kind: "r" };
 }
 
 describe("the categories of an external column", function () {

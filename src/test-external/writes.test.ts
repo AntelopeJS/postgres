@@ -1,7 +1,6 @@
 import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { AcquireClient } from "../connection";
 import { BuildRoot } from "../implementations/database/selection";
 import { DecodingContext } from "../implementations/database/context";
 import { CompileSubquery } from "../implementations/database/subquery";
@@ -16,8 +15,10 @@ import { ExternalWriteError } from "../implementations/database/external-errors"
 import {
   Native,
   NativeCount,
-  REGISTRATION_TIMEOUT_MS,
-  RegisterSales,
+  PlanOf,
+  Refused,
+  RegisterSalesBefore,
+  ResetWritables,
   type SalesRow as Row,
   type SalesTables,
 } from "./sales";
@@ -28,36 +29,15 @@ function Table(tableId: string) {
   return sales.instance().table(tableId);
 }
 
-async function Failure(work: () => Promise<void>): Promise<Error> {
-  try {
-    await work();
-  } catch (err) {
-    if (err instanceof Error) {
-      return err;
-    }
-    throw err;
-  }
-  throw new Error("the write was expected to fail");
-}
-
-/** {@link Failure} for a write the database refused, which the adapter reports as a typed error. */
+/** {@link Refused} for a write the database refused, which the adapter reports as a typed error. */
 async function WriteFailure(
   work: () => Promise<void>,
 ): Promise<ExternalWriteError> {
-  const failure = await Failure(work);
+  const failure = await Refused(work);
   if (failure instanceof ExternalWriteError) {
     return failure;
   }
   throw failure;
-}
-
-async function Reset(): Promise<void> {
-  await Native("DELETE FROM sales.w_items");
-  await Native("DELETE FROM sales.w_accounts");
-  await Native("DELETE FROM sales.w_serial");
-  await Native("DELETE FROM sales.w_lines");
-  await Native("DELETE FROM sales.w_events");
-  await Native("DELETE FROM sales.w_big");
 }
 
 /** The stored text of a row's columns, as the database's own rendering shows them. */
@@ -80,11 +60,11 @@ async function Seeded(code: string): Promise<string> {
 }
 
 describe("inserting into an external relation", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Reset();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
+
+  before(ResetWritables);
 
   it("answers the database's generated keys in input order, each reading back its own row", async () => {
     const labels = Array.from({ length: 1000 }, (_, n) => `label-${999 - n}`);
@@ -144,7 +124,7 @@ describe("inserting into an external relation", () => {
   });
 
   it("refuses an _id and a key field that disagree, writing nothing", async () => {
-    const failure = await Failure(async () => {
+    const failure = await Refused(async () => {
       await Table("w_lines")
         .insert({
           _id: '["8", "1"]',
@@ -173,7 +153,7 @@ describe("inserting into an external relation", () => {
     ["an _internal key", { code: "x9", _internal: {} }, "_internal"],
   ] satisfies [string, Row, string][]) {
     it(`refuses ${description}, writing nothing`, async () => {
-      const failure = await Failure(async () => {
+      const failure = await Refused(async () => {
         await Table("w_accounts").insert(document).run();
       });
       expect(failure.message).to.contain(named);
@@ -207,12 +187,11 @@ describe("inserting into an external relation", () => {
 });
 
 describe("upserting into an external relation", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
-  beforeEach(Reset);
+  beforeEach(ResetWritables);
 
   it("clears a column that an upsert sets to undefined", async () => {
     const row = { order_id: 30, line_no: 1 };
@@ -229,11 +208,11 @@ describe("upserting into an external relation", () => {
 });
 
 describe("values an external column cannot hold", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Reset();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
+
+  before(ResetWritables);
 
   const INVALID_VALUES: [string, Row, string][] = [
     ["w_accounts", { code: "v1", status: "archived" }, "status"],
@@ -263,11 +242,11 @@ describe("values an external column cannot hold", () => {
 });
 
 describe("writing back what was read from an external relation", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Reset();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
+
+  before(ResetWritables);
 
   it("changes no byte of what a lossy read cannot spell, and counts no changed row", async () => {
     const id = await Seeded("r1");
@@ -311,11 +290,11 @@ describe("writing back what was read from an external relation", () => {
 });
 
 describe("editing through a key field read lossily, as data-api's edit sends it", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Reset();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
+
+  before(ResetWritables);
 
   for (const [table, seed, id, field] of [
     [
@@ -351,11 +330,11 @@ describe("editing through a key field read lossily, as data-api's edit sends it"
 });
 
 describe("selecting the rows an external write changes", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Reset();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
+
+  before(ResetWritables);
 
   it("updates rows selected by composite _id", async () => {
     await Table("w_lines")
@@ -415,24 +394,13 @@ describe("selecting the rows an external write changes", () => {
       split.write,
       context,
     );
-    const client = await AcquireClient();
-    try {
-      await client.query("SET enable_seqscan = off");
-      const plan = await client.query<{ "QUERY PLAN": string }>(
-        `EXPLAIN ${statement.sql}`,
-        context.params.all(),
-      );
-      expect(plan.rows.map((row) => row["QUERY PLAN"]).join("\n")).to.contain(
-        "w_accounts_pkey",
-      );
-    } finally {
-      await client.query("RESET enable_seqscan");
-      client.release();
-    }
+    expect(await PlanOf(statement.sql, context.params.all())).to.contain(
+      "w_accounts_pkey",
+    );
   });
 
   it("leaves a relation without a key unwritable, naming it", async () => {
-    const failure = await Failure(async () => {
+    const failure = await Refused(async () => {
       await Table("raw_log")
         .filter((row) => row.key("msg").eq("r1"))
         .delete()
@@ -442,7 +410,7 @@ describe("selecting the rows an external write changes", () => {
   });
 
   it("still refuses atomicMutation, naming the stage", async () => {
-    const failure = await Failure(async () => {
+    const failure = await Refused(async () => {
       await Table("w_accounts")
         .atomicMutation("1", {
           type: "update",
@@ -458,11 +426,11 @@ describe("selecting the rows an external write changes", () => {
 });
 
 describe("what the database refuses on a write to an external relation", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Reset();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
+
+  before(ResetWritables);
 
   it("reports a duplicate value of a unique constraint", async () => {
     await Table("w_accounts").insert({ code: "e1" }).run();
@@ -512,13 +480,13 @@ describe("what the database refuses on a write to an external relation", () => {
 });
 
 describe("grouping the mapped rows of an external relation", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Reset();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
-  after(Reset);
+  before(ResetWritables);
+
+  after(ResetWritables);
 
   it("keeps apart the spellings of a citext column that a mapped group reads", async () => {
     await Table("w_accounts")

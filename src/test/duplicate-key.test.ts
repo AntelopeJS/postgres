@@ -11,7 +11,7 @@ import {
 import { Query } from "../connection";
 import { QuoteIdentifier } from "../implementations/database/sql";
 import { SchemaName } from "../implementations/database/identifier";
-import { WaitForIndexes } from "../implementations/database/schema";
+import { DefineSchema, Reset } from "./indexes-fixture";
 
 interface Account {
   _id?: string;
@@ -39,14 +39,8 @@ const ALPHA = "alpha";
 const BETA = "beta";
 
 async function Fresh(schemaId: string): Promise<Schema<Tables>> {
-  await Query(
-    `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(schemaId))} CASCADE`,
-  );
-  const schema = new Schema<Tables>(schemaId, DEFINITION);
-  await WaitForIndexes(schemaId);
-  await schema.createInstance(ALPHA).run();
-  await schema.createInstance(BETA).run();
-  return schema;
+  await Reset(schemaId);
+  return DefineSchema<Tables>(schemaId, DEFINITION, [ALPHA, BETA]);
 }
 
 function Accounts(schema: Schema<Tables>, instance: string = ALPHA) {
@@ -227,9 +221,7 @@ describe("a refused duplicate _id", () => {
 describe("upserting a batch of rows with different fields", () => {
   it("keeps the fields an upserted row is silent about, whatever the fields are called", async () => {
     const schemaId = "comma_fields";
-    await Query(
-      `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(schemaId))} CASCADE`,
-    );
+    await Reset(schemaId);
     const commas = new Schema<{
       t: { _id?: string; "a,b"?: string; a?: string; b?: string };
     }>(schemaId, {

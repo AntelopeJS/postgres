@@ -6,22 +6,13 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { AcquireClient, Query } from "../connection";
-import { Render } from "../implementations/database/render";
 import type { QueryStage } from "../implementations/database/utils";
-import { QuoteIdentifier } from "../implementations/database/sql";
-import { BuildRoot } from "../implementations/database/selection";
-import { DecodingContext } from "../implementations/database/context";
-import { CompileSubquery } from "../implementations/database/subquery";
-import { CompileExpression } from "../implementations/database/expression";
 import {
   QualifiedName,
   SchemaName,
 } from "../implementations/database/identifier";
-import {
-  ApplyStages,
-  CompileRelation,
-} from "../implementations/database/pipeline";
-import { WaitForIndexes } from "../implementations/database/schema";
+import { DefineSchema, Reset } from "./indexes-fixture";
+import { CompileStream } from "./plan-cost";
 
 interface Person {
   _id: string;
@@ -63,18 +54,12 @@ function NodeTypes(node: PlanNode): string[] {
 }
 
 async function PlanNodes(stream: { build(): QueryStage[] }): Promise<string[]> {
-  const context = new DecodingContext({
-    expression: CompileExpression,
-    subquery: CompileSubquery,
-    relation: CompileRelation,
-  });
-  const root = BuildRoot(stream.build(), context);
-  const relation = ApplyStages(root.relation, root.rest, context);
+  const compiled = CompileStream(stream);
   const client = await AcquireClient();
   try {
     const plan = await client.query<ExplainRow>(
-      `EXPLAIN (FORMAT JSON) ${Render(relation)}`,
-      context.params.all(),
+      `EXPLAIN (FORMAT JSON) ${compiled.sql}`,
+      compiled.params,
     );
     return NodeTypes(plan.rows[0]["QUERY PLAN"][0].Plan);
   } finally {
@@ -83,12 +68,8 @@ async function PlanNodes(stream: { build(): QueryStage[] }): Promise<string[]> {
 }
 
 async function SeedPeople(): Promise<void> {
-  await Query(
-    `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(SCHEMA_ID))} CASCADE`,
-  );
-  schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
-  await WaitForIndexes(SCHEMA_ID);
-  await schema.createInstance(INSTANCE).run();
+  await Reset(SCHEMA_ID);
+  schema = await DefineSchema<Tables>(SCHEMA_ID, DEFINITION, [INSTANCE]);
   const rows = Array.from({ length: ROW_COUNT }, (_, n) => ({
     _id: `person-${n}`,
     name: `name-${String(n % DISTINCT_NAMES).padStart(3, "0")}`,
@@ -156,23 +137,18 @@ describe("a query over an indexed column", () => {
     expect(page).to.not.include("Sort");
   });
 
-  it("reads the minimum through the index, not by scanning every row", async () => {
-    const nodes = await PlanNodes(
-      People()
-        .map((doc) => doc.key("name"))
-        .min(),
-    );
-    expect(nodes).to.include("Limit");
-    expect(nodes).to.not.include("Seq Scan");
-  });
-
-  it("reads the maximum through the index, not by scanning every row", async () => {
-    const nodes = await PlanNodes(
-      People()
-        .map((doc) => doc.key("name"))
-        .max(),
-    );
-    expect(nodes).to.include("Limit");
-    expect(nodes).to.not.include("Seq Scan");
-  });
+  for (const [aggregate, label] of [
+    ["min", "minimum"],
+    ["max", "maximum"],
+  ] as const) {
+    it(`reads the ${label} through the index, not by scanning every row`, async () => {
+      const nodes = await PlanNodes(
+        People()
+          .map((doc) => doc.key("name"))
+          [aggregate](),
+      );
+      expect(nodes).to.include("Limit");
+      expect(nodes).to.not.include("Seq Scan");
+    });
+  }
 });

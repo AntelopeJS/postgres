@@ -1,10 +1,10 @@
 import { expect } from "chai";
-import {
+import type {
   Schema,
-  type SchemaDefinition,
+  SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { WaitForIndexes } from "../implementations/database/schema";
+import { DefineSchema } from "./indexes-fixture";
 
 interface Reading {
   _id: string;
@@ -44,9 +44,7 @@ function Readings() {
 
 describe("a group after a map that returns a record", () => {
   before(async () => {
-    schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
-    await WaitForIndexes(SCHEMA_ID);
-    await schema.createInstance(INSTANCE).run();
+    schema = await DefineSchema<Tables>(SCHEMA_ID, DEFINITION, [INSTANCE]);
     await Readings().insert(READINGS).run();
   });
 

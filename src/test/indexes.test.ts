@@ -6,12 +6,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { Query } from "../connection";
-import { Render } from "../implementations/database/render";
 import { ParseSchema } from "../implementations/database/fields";
-import { BuildRoot } from "../implementations/database/selection";
-import { DecodingContext } from "../implementations/database/context";
-import { CompileSubquery } from "../implementations/database/subquery";
-import { CompileExpression } from "../implementations/database/expression";
 import { ConvergeTables } from "../implementations/database/migrate";
 import { BuildIndexes } from "../implementations/database/index-phase";
 import {
@@ -19,15 +14,12 @@ import {
   SchemaName,
 } from "../implementations/database/identifier";
 import {
-  ApplyStages,
-  CompileRelation,
-} from "../implementations/database/pipeline";
-import {
   CaptureWarnings,
   Catalog,
   type CatalogIndex,
   DECLARED_INDEXES,
   DEFINITION,
+  expectIndexesBuilt,
   FIELDS,
   HoldWrites,
   Items,
@@ -37,6 +29,7 @@ import {
   UNINDEXED,
   WaitUntil,
 } from "./indexes-fixture";
+import { ExplainText } from "./plan-cost";
 import {
   WaitForIndexes,
   WaitForSchemaReady,
@@ -50,11 +43,6 @@ interface Item {
 
 interface Tables {
   items: Item;
-}
-
-interface CompiledRead {
-  sql: string;
-  params: unknown[];
 }
 
 interface Settling {
@@ -139,28 +127,11 @@ async function ReadEverything(schema: Schema<Tables>): Promise<Reads> {
   };
 }
 
-function Compile(schema: Schema<Tables>, instance: InstanceId): CompiledRead {
-  const context = new DecodingContext({
-    expression: CompileExpression,
-    subquery: CompileSubquery,
-    relation: CompileRelation,
-  });
-  const stages = Lookup(schema, instance).build();
-  const root = BuildRoot(stages, context);
-  const relation = ApplyStages(root.relation, root.rest, context);
-  return { sql: Render(relation), params: context.params.all() };
-}
-
-async function Explain(
+function Explain(
   schema: Schema<Tables>,
   instance: InstanceId,
 ): Promise<string> {
-  const compiled = Compile(schema, instance);
-  const plan = await Query<{ "QUERY PLAN": string }>(
-    `EXPLAIN ${compiled.sql}`,
-    compiled.params,
-  );
-  return plan.rows.map((row) => row["QUERY PLAN"]).join("\n");
+  return ExplainText(Lookup(schema, instance), []);
 }
 
 async function Populated(schemaId: string): Promise<Schema<Tables>> {
@@ -177,9 +148,7 @@ describe("instance-aware secondary indexes", () => {
     const schemaId = "indexes_cross_instance";
     await Reset(schemaId);
     await Sync(schemaId);
-    const indexes = await Catalog(schemaId);
-    expect(indexes.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
-    expect(indexes.every((index) => index.valid)).to.equal(true);
+    const indexes = await expectIndexesBuilt(schemaId);
     const byName = new Map(indexes.map((index) => [index.name, index]));
     expect(byName.get("items_sku")?.definition).to.contain("(_instance, sku)");
     expect(byName.get("items_sku__g")?.definition).to.contain("(sku)");
@@ -195,9 +164,7 @@ describe("instance-aware secondary indexes", () => {
       Sync(schemaId),
     );
     await Promise.all(inits);
-    const indexes = await Catalog(schemaId);
-    expect(indexes.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
-    expect(indexes.every((index) => index.valid)).to.equal(true);
+    const indexes = await expectIndexesBuilt(schemaId);
     expect(indexes.every((index) => index.signature !== null)).to.equal(true);
   });
 
@@ -270,9 +237,7 @@ describe("the background index phase", () => {
 
     await ReleaseWrites(writes);
     await indexing.done;
-    const built = await Catalog(schemaId);
-    expect(built.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
-    expect(built.every((index) => index.valid)).to.equal(true);
+    await expectIndexesBuilt(schemaId);
     expect(await ReadEverything(schema)).to.deep.equal(during);
     expect(during.crossInstance).to.have.lengthOf(INSTANCES.length);
   });
@@ -293,9 +258,7 @@ describe("the background index phase", () => {
 
     await ReleaseWrites(writes);
     await Promise.all([first.done, second]);
-    const indexes = await Catalog(schemaId);
-    expect(indexes.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
-    expect(indexes.every((index) => index.valid)).to.equal(true);
+    await expectIndexesBuilt(schemaId);
   });
 });
 

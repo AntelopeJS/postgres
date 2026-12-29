@@ -3,8 +3,8 @@ import type { Schema } from "@antelopejs/interface-database/schema";
 
 import {
   Native,
-  REGISTRATION_TIMEOUT_MS,
-  RegisterSales,
+  RegisterSalesBefore,
+  ResetWritables,
   type SalesRow,
   type SalesTables,
 } from "./sales";
@@ -32,12 +32,11 @@ async function Stored(id: string): Promise<SalesRow> {
 }
 
 describe("replacing a row of an external relation", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Native("DELETE FROM sales.w_items");
-    await Native("DELETE FROM sales.w_accounts");
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
+
+  before(ResetWritables);
 
   it("clears a silent field and leaves the generated column to the database", async () => {
     const id = await Seeded("r5");

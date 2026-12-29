@@ -33,7 +33,6 @@ export const FIXTURE: readonly string[] = [
     external_ref uuid UNIQUE,
     tags text[],
     meta jsonb,
-    raw json,
     active boolean,
     big_counter bigint,
     name_upper text GENERATED ALWAYS AS (upper(name)) STORED
@@ -69,14 +68,14 @@ export const FIXTURE: readonly string[] = [
   "CREATE TABLE sales.tags_0 PARTITION OF sales.tags FOR VALUES WITH (MODULUS 2, REMAINDER 0)",
   "CREATE TABLE sales.tags_1 PARTITION OF sales.tags FOR VALUES WITH (MODULUS 2, REMAINDER 1)",
   `INSERT INTO sales.accounts (name, email, status, revenue, score, rating, created_at, signed_on,
-      last_seen, external_ref, tags, meta, raw, active, big_counter)
+      last_seen, external_ref, tags, meta, active, big_counter)
     SELECT 'Acct ' || g, 'User' || g || '@Example.com',
       (ARRAY['lead', 'active', 'churned'])[1 + g % 3]::sales.status,
       (g * 13.37)::numeric(12,2), g % 100, (g % 50) / 10.0,
       timestamptz '2026-01-01 00:00:00+00' + (g || ' hours')::interval,
       date '2026-01-01' + (g % 300), timestamp '2026-01-01 00:00' + (g || ' minutes')::interval,
       md5('account' || g)::uuid, ARRAY['t' || (g % 5)], jsonb_build_object('k', g),
-      json_build_object('k', g), g % 2 = 0, 9007199254740993 + g
+      g % 2 = 0, 9007199254740993 + g
     FROM generate_series(1, 20000) g`,
   `INSERT INTO sales.contacts (contact_id, account_id, first_name, created_at)
     SELECT md5('contact' || g)::uuid, 1 + (g % 20000), 'First' || g,

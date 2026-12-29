@@ -5,6 +5,7 @@ import { expect } from "chai";
 import { Client } from "pg";
 
 import { probe } from "../probe";
+import { AsOwner } from "./sales";
 
 export const TIMEOUT_MS = 2000;
 
@@ -127,17 +128,13 @@ async function RunAsOwner(
 }
 
 /** How many rows `relation` holds, counted by the client database's owner. */
-export async function CountAsOwner(relation: string): Promise<number> {
-  const client = new Client({ connectionString: OwnerUrl() });
-  await client.connect();
-  try {
-    const { rows } = await client.query<{ n: number }>(
+export function CountAsOwner(relation: string): Promise<number> {
+  return AsOwner(async (owner) => {
+    const { rows } = await owner.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM ${relation}`,
     );
     return rows[0].n;
-  } finally {
-    await client.end();
-  }
+  });
 }
 
 /** Runs `check` with the environment variables `values` set, then puts each one back. */

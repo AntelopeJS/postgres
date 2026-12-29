@@ -1,17 +1,16 @@
 import { expect } from "chai";
-import {
+import type {
   Schema,
-  type SchemaDefinition,
+  SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
+import { DefineSchema, Reset } from "./indexes-fixture";
 import { PlanCost } from "./plan-cost";
 import { Query } from "../connection";
-import { QuoteIdentifier } from "../implementations/database/sql";
 import {
   QualifiedName,
   SchemaName,
 } from "../implementations/database/identifier";
-import { WaitForIndexes } from "../implementations/database/schema";
 
 interface Member {
   _id: string;
@@ -116,12 +115,8 @@ async function JitThreshold(): Promise<number> {
 }
 
 async function SeedTables(): Promise<void> {
-  await Query(
-    `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(SCHEMA_ID))} CASCADE`,
-  );
-  schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
-  await WaitForIndexes(SCHEMA_ID);
-  await schema.createInstance(INSTANCE).run();
+  await Reset(SCHEMA_ID);
+  schema = await DefineSchema<Tables>(SCHEMA_ID, DEFINITION, [INSTANCE]);
   await Table("team").insert(MEMBERS).run();
   await Table("projects")
     .insert([...PROJECTS].reverse())

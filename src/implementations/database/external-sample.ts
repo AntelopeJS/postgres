@@ -22,7 +22,7 @@ export interface Source {
 
 /** A relation's rows, sampled above {@link SAMPLE_THRESHOLD_ROWS}: by blocks where the kind allows. */
 export function SourceFor(
-  row: RelationRow,
+  row: Pick<RelationRow, "schema" | "name" | "kind">,
   estimate: number | null,
   alias = SOURCE_ALIAS,
 ): Source {
