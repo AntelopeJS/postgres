@@ -39,11 +39,13 @@ export interface ExternalAssignment {
  * `assignments` are the columns written. `asserted` names, per key column, the value the payload
  * claims for it — `_id`'s parts and key fields alike — which an insert writes and an update or a
  * replace requires the row to already have, since a write never moves a row to another key.
+ * `cleared` names the columns an insert sets to `undefined`, which an upsert sets to NULL.
  */
 export interface ExternalPayload {
   assignments: ExternalAssignment[];
   asserted: Map<string, AssertedKey>;
   keyFields: KeyFieldClaim[];
+  cleared: string[];
 }
 
 /**
@@ -276,6 +278,7 @@ function TakeField(walk: ExternalWalk, name: string, value: Member): void {
     return;
   }
   if (value.kind === "absent" && walk.mode === "insert") {
+    walk.payload.cleared.push(descriptor.column);
     return;
   }
   const written: Compiled = !supplied
@@ -364,7 +367,12 @@ export function SplitExternalPayload(
     path: `${external.schema}.${external.table}`,
     mode,
     context,
-    payload: { assignments: [], asserted: new Map(), keyFields: [] },
+    payload: {
+      assignments: [],
+      asserted: new Map(),
+      keyFields: [],
+      cleared: [],
+    },
   };
   for (const [name, value] of document.entries()) {
     TakeKey(walk, name, value);

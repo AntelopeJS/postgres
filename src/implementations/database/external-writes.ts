@@ -420,13 +420,14 @@ function InsertedColumns(
 
 /**
  * The conflict clause of an upsert, on the relation's own key: `update` assigns what the payload
- * names, `replace` also clears every other writable declared field. Neither touches the key or a
+ * names and sets to NULL what it sets to `undefined`, `replace` also clears every other writable declared field. Neither touches the key or a
  * column only the database writes.
  */
 function ConflictClause(
   target: WriteTarget,
   key: ColumnDescriptor[],
   columns: InsertedColumn[],
+  cleared: string[],
   conflict: string,
 ): string {
   const keyColumns = new Set(key.map((part) => part.column));
@@ -435,7 +436,9 @@ function ConflictClause(
     (column) =>
       `${QuoteIdentifier(column.column)} = EXCLUDED.${QuoteIdentifier(column.column)}`,
   );
-  if (conflict === "replace") {
+  if (conflict === "update") {
+    sets.push(...cleared.map((column) => `${QuoteIdentifier(column)} = NULL`));
+  } else {
     const named = new Set(assigned.map((column) => column.column));
     for (const spec of Object.values(target.origin.model.fields)) {
       const descriptor = spec.native;
@@ -472,6 +475,7 @@ function InsertRow(
   target: WriteTarget,
   key: ColumnDescriptor[],
   columns: InsertedColumn[],
+  cleared: string[],
   conflict: string | undefined,
 ): string {
   const external = ExternalOf(target);
@@ -479,7 +483,9 @@ function InsertRow(
     columns.length === 0
       ? "DEFAULT VALUES"
       : `(${columns.map((column) => QuoteIdentifier(column.column)).join(", ")}) VALUES (${columns.map((column) => column.value).join(", ")})`;
-  const upsert = conflict ? ConflictClause(target, key, columns, conflict) : "";
+  const upsert = conflict
+    ? ConflictClause(target, key, columns, cleared, conflict)
+    : "";
   return `INSERT INTO ${TableOf(external)} ${values}${upsert} RETURNING ${IdOfWrittenRow(key)} AS ${ID}`;
 }
 
@@ -510,6 +516,7 @@ const ExternalInsert: WriteCompiler = (target, stage, context) => {
       target,
       key,
       InsertedColumns(external, payload, context),
+      payload.cleared,
       conflict,
     );
   });

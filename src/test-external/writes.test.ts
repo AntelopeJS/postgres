@@ -206,6 +206,28 @@ describe("inserting into an external relation", () => {
   });
 });
 
+describe("upserting into an external relation", () => {
+  before(async function () {
+    this.timeout(REGISTRATION_TIMEOUT_MS);
+    sales = await RegisterSales();
+  });
+
+  beforeEach(Reset);
+
+  it("clears a column that an upsert sets to undefined", async () => {
+    const row = { order_id: 30, line_no: 1 };
+    await Table("w_lines")
+      .insert({ ...row, qty: 4 })
+      .run();
+    await Table("w_lines")
+      .insert({ ...row, qty: undefined }, { conflict: "update" })
+      .run();
+    expect(
+      await Native("SELECT qty FROM sales.w_lines WHERE order_id = 30"),
+    ).to.deep.equal([{ qty: null }]);
+  });
+});
+
 describe("values an external column cannot hold", () => {
   before(async function () {
     this.timeout(REGISTRATION_TIMEOUT_MS);
