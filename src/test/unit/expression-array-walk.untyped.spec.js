@@ -2,7 +2,8 @@ import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
 
 import { CompileExpression } from "../../implementations/database/expression";
-import { ROW_ID, NewContext } from "./expression-array-fixture";
+import { ROW_ID } from "./expression-fixture";
+import { NewContext } from "./expression-array-fixture";
 
 describe("arr_map", () => {
   it("names the stage when the callback is absent", () => {

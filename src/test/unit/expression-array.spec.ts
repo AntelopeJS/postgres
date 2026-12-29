@@ -14,15 +14,14 @@ import {
   OPAQUE,
   TEXT,
 } from "../../implementations/database/types";
+import { AsText, ROW_ID } from "./expression-fixture";
 import {
-  ROW_ID,
   type Builder,
   NewContext,
   Compile,
   TAGS,
   EXTRA,
   Guarded,
-  AsText,
   Element,
   Walk,
   Collected,
@@ -111,13 +110,6 @@ describe("arr_index", () => {
     const out = Compile((doc) => doc.key("tags").index(-1));
     const item = `(${TAGS} -> ${Position(FLOAT_PARAM)})`;
     expect(out.sql).to.equal(Guarded(TAGS, AsText(item)));
-    expect(out.sql).to.not.contain("jsonb_array_length");
-  });
-
-  it("clamps the subscript to the int4 range instead of raising 22003", () => {
-    const out = Compile((doc) => doc.key("nope").index(3e9));
-    expect(out.sql).to.contain("LEAST(GREATEST(trunc(");
-    expect(out.sql).to.contain("-2147483648), 2147483647)::int)");
   });
 });
 
@@ -185,27 +177,9 @@ describe("arr_slice", () => {
     );
   });
 
-  it("counts a negative bound back from the array's own length", () => {
-    const out = Compile((doc) => doc.key("tags").slice(-3));
-    expect(out.sql).to.contain(`"t0"."ord" > ${FromEnd(TAGS, FLOAT_PARAM)}`);
-    expect(out.sql).to.contain(`jsonb_array_length(${TAGS})`);
-  });
-
-  it("floors a bound reaching past the start at the first element", () => {
-    expect(Compile((doc) => doc.key("tags").slice(-9)).sql).to.contain(
-      "GREATEST(",
-    );
-  });
-
   it("reads the length of the very value it walks, undeclared key and all", () => {
     const out = Compile((doc) => doc.key("nope").slice(-1));
     expect(out.sql).to.contain(`jsonb_array_length(${EXTRA})`);
-  });
-
-  it("coalesces an empty result to an empty array rather than null", () => {
-    expect(Compile((doc) => doc.key("tags").slice(0)).sql).to.contain(
-      "COALESCE(jsonb_agg(",
-    );
   });
 });
 

@@ -1,20 +1,10 @@
 import { expect } from "chai";
-import { ValueProxy } from "@antelopejs/interface-database";
 import { QueryStage } from "@antelopejs/interface-database/common";
 
-import { RefusingCompilers } from "./spec-fixture";
-import type { Compiled } from "../../implementations/database/sql";
+import { AsText, ExpressionFixture, Extra } from "./expression-fixture";
 import type { TableModel } from "../../implementations/database/fields";
-import { DecodingContext } from "../../implementations/database/context";
 import { STRING_STAGES } from "../../implementations/database/stages-string";
-import {
-  CompileExpression,
-  STAGES,
-} from "../../implementations/database/expression";
-import {
-  AliasedColumns,
-  ColumnRowSource,
-} from "../../implementations/database/row-source";
+import { STAGES } from "../../implementations/database/expression";
 import {
   ArrayOf,
   BOOL,
@@ -23,9 +13,6 @@ import {
   TEXT,
   TIMESTAMP,
 } from "../../implementations/database/types";
-
-const LAMBDA_ID_FLOOR = 0;
-const ROW_ID = LAMBDA_ID_FLOOR - 1;
 
 const users: TableModel = {
   fields: {
@@ -38,24 +25,7 @@ const users: TableModel = {
   },
 };
 
-type Builder = (doc: ValueProxy<any>) => ValueProxy<any>;
-
-function NewContext(): DecodingContext {
-  const context = new DecodingContext({
-    ...RefusingCompilers(),
-    expression: CompileExpression,
-  });
-  context.bind(ROW_ID, new ColumnRowSource(AliasedColumns("t"), users));
-  return context;
-}
-
-function CompileIn(context: DecodingContext, build: Builder): Compiled {
-  return CompileExpression(build(ValueProxy.arg(ROW_ID)).build(), context);
-}
-
-function Compile(build: Builder): Compiled {
-  return CompileIn(NewContext(), build);
-}
+const { NewContext, CompileIn, Compile } = ExpressionFixture(users);
 
 const NAME = `"t"."name"`;
 const AGE = `"t"."age"`;
@@ -67,14 +37,6 @@ const DEFAULT_SEPARATOR = " ";
 const ISO_UTC = `(to_char(${CREATED_AT} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`;
 const INT32_MAX = "2147483647";
 const INT32_MIN = "-2147483648";
-
-function Extra(key: string): string {
-  return `("t"."_extra" -> '${key}')`;
-}
-
-function AsText(sql: string): string {
-  return `(CASE WHEN jsonb_typeof(${sql}) = 'string' THEN (${sql} #>> '{}') END)`;
-}
 
 function Split(value: string, separator: string, bounds?: string): string {
   const array = `string_to_array(${value}, ${separator})`;

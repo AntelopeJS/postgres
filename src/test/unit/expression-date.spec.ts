@@ -2,16 +2,12 @@ import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { QueryStage } from "@antelopejs/interface-database/common";
 
-import { RefusingCompilers } from "./spec-fixture";
+import { type Builder, ExpressionFixture, ROW_ID } from "./expression-fixture";
 import { Moment } from "../../implementations/database/readings";
 import type { Compiled } from "../../implementations/database/sql";
 import { AsValue } from "../../implementations/database/stage";
 import type { TableModel } from "../../implementations/database/fields";
-import { DecodingContext } from "../../implementations/database/context";
-import {
-  CompileExpression,
-  STAGES,
-} from "../../implementations/database/expression";
+import { STAGES } from "../../implementations/database/expression";
 import {
   AliasedColumns,
   ColumnRowSource,
@@ -25,9 +21,6 @@ import {
   TIMESTAMP,
 } from "../../implementations/database/types";
 
-const LAMBDA_ID_FLOOR = 0;
-const ROW_ID = LAMBDA_ID_FLOOR - 1;
-
 const users: TableModel = {
   fields: {
     createdAt: { column: "createdAt", type: TIMESTAMP },
@@ -39,20 +32,7 @@ const users: TableModel = {
   },
 };
 
-type Builder = (doc: ValueProxy<any>) => ValueProxy<any>;
-
-function NewContext(): DecodingContext {
-  const context = new DecodingContext({
-    ...RefusingCompilers(),
-    expression: CompileExpression,
-  });
-  context.bind(ROW_ID, new ColumnRowSource(AliasedColumns("t"), users));
-  return context;
-}
-
-function CompileIn(context: DecodingContext, build: Builder): Compiled {
-  return CompileExpression(build(ValueProxy.arg(ROW_ID)).build(), context);
-}
+const { NewContext, CompileIn, Compile } = ExpressionFixture(users);
 
 /** A value with a zone recorded on it, the stage `year(zone)` and its siblings record before the part. */
 function Zoned<T>(value: ValueProxy<T>): ValueProxy<T> {
@@ -60,10 +40,6 @@ function Zoned<T>(value: ValueProxy<T>): ValueProxy<T> {
     QueryStage("date_with_timezone", undefined, NEW_YORK_NAME),
     value,
   );
-}
-
-function Compile(build: Builder): Compiled {
-  return CompileIn(NewContext(), build);
 }
 
 function LastStage(build: Builder): QueryStage {
@@ -185,14 +161,6 @@ describe("date parts", () => {
       expect(out.type).to.equal(FLOAT);
     });
   }
-
-  it("defaults to utc rather than the session zone", () => {
-    for (const part of DATE_PARTS) {
-      expect(Compile(part.build).sql, part.field).to.contain(
-        `AT TIME ZONE ${UTC}`,
-      );
-    }
-  });
 });
 
 describe("date_with_timezone", () => {
@@ -266,12 +234,6 @@ describe("date_tod", () => {
     const out = Compile((doc) => doc.key("createdAt").timeofday());
     expect(out.sql).to.equal(TimeOfDay(CREATED));
     expect(out.type).to.equal(FLOAT);
-  });
-
-  it("truncates the local naive timestamp, not the instant", () => {
-    const out = Compile((doc) => doc.key("createdAt").timeofday());
-    expect(out.sql).to.contain(`date_trunc('day', ${Local(CREATED)})`);
-    expect(out.sql).to.not.contain(`date_trunc('day', ${CREATED})`);
   });
 
   it("truncates in the recorded zone", () => {

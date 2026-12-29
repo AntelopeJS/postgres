@@ -9,12 +9,12 @@ import {
   TEXT,
   TIMESTAMP,
 } from "../../implementations/database/types";
+import { AsText, Keys } from "./expression-fixture";
 import {
   Compile,
   TAGS,
   EXTRA,
   Guarded,
-  AsText,
   Element,
   Walk,
   Collected,
@@ -46,12 +46,6 @@ function AsMoment(sql: string): string {
 
 function GuardedObject(operand: string, body: string): string {
   return `(CASE WHEN jsonb_typeof(${operand}) = 'object' THEN ${body} END)`;
-}
-
-function Keys(operand: string, alias: string): string {
-  const aggregate = Collected(alias, `"${alias}"."key"`);
-  const columns = `AS "${alias}"("key", "ord")`;
-  return `(SELECT ${aggregate} FROM jsonb_object_keys(${operand}) WITH ORDINALITY ${columns})`;
 }
 
 function Aliases(sql: string): string[] {
