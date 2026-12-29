@@ -82,6 +82,9 @@ interface InsertRow {
   extra?: Compiled;
   /** The declared fields given a value that their column may be unable to hold. */
   doubtful: string[];
+  /** The declared columns and undeclared names the document sets to `undefined`. */
+  cleared: string[];
+  removed: string[];
 }
 
 /**
@@ -125,7 +128,9 @@ function InsertRowOf(
     .filter(({ given }) => given !== undefined)
     .map(({ name }) => name)
     .sort();
-  return { id, key, values, extra: split.extra, doubtful };
+  const cleared = [...split.cleared].sort();
+  const removed = [...split.removed].sort();
+  return { id, key, values, extra: split.extra, doubtful, cleared, removed };
 }
 
 /**
@@ -186,15 +191,20 @@ function ConflictClause(
   model: TableModel,
   columns: string[],
   mode: ConflictMode | undefined,
-  [{ doubtful }]: InsertRow[],
+  [{ doubtful, cleared, removed }]: InsertRow[],
 ): string {
   if (!mode) {
     return "";
   }
-  const assignments = columns.map((column) =>
-    Assignment(column, Excluded(column)),
-  );
-  const superseded = SupersededNames(model, columns, doubtful);
+  const emptied = mode.everyColumn ? [] : cleared;
+  const assignments = [
+    ...columns.map((column) => Assignment(column, Excluded(column))),
+    ...emptied.map((column) => Assignment(column, NULL_VALUE)),
+  ];
+  const superseded = [
+    ...SupersededNames(model, [...columns, ...emptied], doubtful),
+    ...removed.map(QuoteLiteral),
+  ];
   assignments.push(Assignment(EXTRA_COLUMN, ConflictExtra(mode, superseded)));
   return ` ON CONFLICT (${PRIMARY_KEY_LIST}) DO UPDATE SET ${assignments.join(", ")}`;
 }
@@ -232,8 +242,8 @@ function GroupStatement(plan: InsertPlan, rows: InsertRow[]): string {
 
 /**
  * The rows of a batch, split into the groups that can share one column list without lying.
- * Only `conflict: "update"` groups, so each `DO UPDATE` names the columns its own rows wrote, and
- * drops the same names from the overflow document.
+ * Only `conflict: "update"` groups, so each `DO UPDATE` names the columns its own rows wrote or set
+ * to `undefined`, and drops the same names from the overflow document.
  */
 function RowGroups(plan: InsertPlan, rows: InsertRow[]): InsertRow[][] {
   if (!plan.mode || plan.mode.everyColumn) {
@@ -244,6 +254,8 @@ function RowGroups(plan: InsertPlan, rows: InsertRow[]): InsertRow[][] {
     const signature = JSON.stringify([
       BatchColumns(plan.origin.model, [row]),
       row.doubtful,
+      row.cleared,
+      row.removed,
     ]);
     const group = groups.get(signature);
     if (group) {
