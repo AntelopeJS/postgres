@@ -4,27 +4,22 @@ import { QueryStage } from "@antelopejs/interface-database/common";
 import { CompileExpression } from "../../implementations/database/expression";
 import { ROW_ID, NewContext } from "./expression-fixture";
 
-describe("obj_merge", () => {
-  it("names the stage when the other object is absent", () => {
-    expect(() =>
-      CompileExpression(
-        [QueryStage("arg", undefined, ROW_ID), QueryStage("obj_merge")],
-        NewContext(),
-      ),
-    ).to.throw(/'obj_merge'/);
+const MISSING_OPERAND_STAGES = ["obj_merge", "obj_has"];
+
+describe("object stage dispatch", () => {
+  it("names the stage when a required operand is absent", () => {
+    for (const name of MISSING_OPERAND_STAGES) {
+      expect(() =>
+        CompileExpression(
+          [QueryStage("arg", undefined, ROW_ID), QueryStage(name)],
+          NewContext(),
+        ),
+      ).to.throw(`'${name}'`);
+    }
   });
 });
 
 describe("obj_has", () => {
-  it("names the stage when the field list is not a list", () => {
-    expect(() =>
-      CompileExpression(
-        [QueryStage("arg", undefined, ROW_ID), QueryStage("obj_has")],
-        NewContext(),
-      ),
-    ).to.throw(/'obj_has'/);
-  });
-
   it("names the stage when a field name is not a string", () => {
     expect(() =>
       CompileExpression(

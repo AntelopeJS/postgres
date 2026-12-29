@@ -2,19 +2,13 @@ import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { QueryStage } from "@antelopejs/interface-database/common";
 
-import { RefusingCompilers } from "./spec-fixture";
+import { AsText, ExpressionFixture, Extra, ROW_ID } from "./expression-fixture";
 import { AsValue } from "../../implementations/database/stage";
-import type { Compiled } from "../../implementations/database/sql";
 import type { TableModel } from "../../implementations/database/fields";
-import { DecodingContext } from "../../implementations/database/context";
 import {
   CompileExpression,
   STAGES,
 } from "../../implementations/database/expression";
-import {
-  AliasedColumns,
-  ColumnRowSource,
-} from "../../implementations/database/row-source";
 import {
   ArrayOf,
   BOOL,
@@ -23,9 +17,6 @@ import {
   TEXT,
   TIMESTAMP,
 } from "../../implementations/database/types";
-
-const LAMBDA_ID_FLOOR = 0;
-const ROW_ID = LAMBDA_ID_FLOOR - 1;
 
 const users: TableModel = {
   fields: {
@@ -38,20 +29,7 @@ const users: TableModel = {
   },
 };
 
-type Builder = (doc: ValueProxy<any>) => ValueProxy<any>;
-
-function NewContext(): DecodingContext {
-  const context = new DecodingContext({
-    ...RefusingCompilers(),
-    expression: CompileExpression,
-  });
-  context.bind(ROW_ID, new ColumnRowSource(AliasedColumns("t"), users));
-  return context;
-}
-
-function Compile(build: Builder): Compiled {
-  return CompileExpression(build(ValueProxy.arg(ROW_ID)).build(), NewContext());
-}
+const { NewContext, Compile } = ExpressionFixture(users);
 
 const AGE = `"t"."age"`;
 const NAME = `"t"."name"`;
@@ -62,16 +40,8 @@ const FLOAT_PARAM = "($1::double precision)";
 const TEXT_PARAM = "($1::text)";
 const SECONDS = "interval '1 second'";
 
-function Extra(key: string): string {
-  return `("t"."_extra" -> '${key}')`;
-}
-
 function AsNumber(sql: string): string {
   return `(CASE WHEN jsonb_typeof(${sql}) = 'number' THEN ((${sql} #>> '{}')::double precision) END)`;
-}
-
-function AsText(sql: string): string {
-  return `(CASE WHEN jsonb_typeof(${sql}) = 'string' THEN (${sql} #>> '{}') END)`;
 }
 
 const NUMERIC_TEXT_PATTERN =
@@ -425,9 +395,6 @@ describe("bitwise stages", () => {
   it("nulls a non-finite operand, which no bigint conversion accepts", () => {
     const out = Compile((doc) => doc.key("age").band(Number.POSITIVE_INFINITY));
     expect(out.sql).to.equal(AsFloat(`${Int32(AGE)} & ${Int32(FLOAT_PARAM)}`));
-    expect(out.sql).to.contain(
-      `NULLIF(NULLIF(NULLIF(${AGE}, 'NaN'::float8), 'Infinity'::float8), '-Infinity'::float8)`,
-    );
   });
 
   it("maps each binary operator onto its sql spelling", () => {

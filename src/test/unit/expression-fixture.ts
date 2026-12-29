@@ -1,4 +1,5 @@
 import { ValueProxy } from "@antelopejs/interface-database";
+import type { StagedObject } from "@antelopejs/interface-database/common";
 
 import { RefusingCompilers } from "./spec-fixture";
 
@@ -18,7 +19,7 @@ import {
   TIMESTAMP,
 } from "../../implementations/database/types";
 
-export const LAMBDA_ID_FLOOR = 0;
+const LAMBDA_ID_FLOOR = 0;
 
 export const ROW_ID = LAMBDA_ID_FLOOR - 1;
 
@@ -42,19 +43,50 @@ export const ELEMENT: Compiled = { sql: 'e."value"', type: TEXT };
 
 export const SUBQUERY: Compiled = { sql: "(SELECT 1)", type: FLOAT };
 
-export type Builder = (doc: ValueProxy<any>) => ValueProxy<any>;
+export type Builder<Doc = any> = (doc: ValueProxy<Doc>) => StagedObject;
+
+export function ExpressionFixture<Doc = any>(model: TableModel) {
+  function NewContext(): DecodingContext {
+    const context = new DecodingContext({
+      ...RefusingCompilers(),
+      expression: CompileExpression,
+    });
+    context.bind(ROW_ID, new ColumnRowSource(AliasedColumns("t"), model));
+    return context;
+  }
+
+  function CompileIn(context: DecodingContext, build: Builder<Doc>): Compiled {
+    return CompileExpression(build(ValueProxy.arg(ROW_ID)).build(), context);
+  }
+
+  function Compile(build: Builder<Doc>): Compiled {
+    return CompileIn(NewContext(), build);
+  }
+
+  return { NewContext, CompileIn, Compile };
+}
+
+const base = ExpressionFixture(users);
 
 export function NewContext(): DecodingContext {
-  const context = new DecodingContext({
-    ...RefusingCompilers(),
-    expression: CompileExpression,
-  });
-  context.bind(ROW_ID, new ColumnRowSource(AliasedColumns("t"), users));
+  const context = base.NewContext();
   context.bind(VALUE_ID, ELEMENT);
   context.bind(SUBQUERY_ID, () => SUBQUERY);
   return context;
 }
 
 export function Compile(build: Builder): Compiled {
-  return CompileExpression(build(ValueProxy.arg(ROW_ID)).build(), NewContext());
+  return base.CompileIn(NewContext(), build);
+}
+
+export function Extra(key: string): string {
+  return `("t"."_extra" -> '${key}')`;
+}
+
+export function AsText(sql: string): string {
+  return `(CASE WHEN jsonb_typeof(${sql}) = 'string' THEN (${sql} #>> '{}') END)`;
+}
+
+export function Keys(operand: string, alias: string): string {
+  return `(SELECT COALESCE(jsonb_agg("${alias}"."key" ORDER BY "${alias}"."ord"), '[]'::jsonb) FROM jsonb_object_keys(${operand}) WITH ORDINALITY AS "${alias}"("key", "ord"))`;
 }

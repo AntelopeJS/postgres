@@ -1,15 +1,8 @@
-import { ValueProxy } from "@antelopejs/interface-database";
-import type { StagedObject } from "@antelopejs/interface-database/common";
-
-import { RefusingCompilers } from "./spec-fixture";
-import type { Compiled } from "../../implementations/database/sql";
-import type { TableModel } from "../../implementations/database/fields";
-import { DecodingContext } from "../../implementations/database/context";
-import { CompileExpression } from "../../implementations/database/expression";
 import {
-  AliasedColumns,
-  ColumnRowSource,
-} from "../../implementations/database/row-source";
+  ExpressionFixture,
+  type Builder as ExpressionBuilder,
+} from "./expression-fixture";
+import type { TableModel } from "../../implementations/database/fields";
 import {
   ArrayOf,
   BOOL,
@@ -19,11 +12,7 @@ import {
   TIMESTAMP,
 } from "../../implementations/database/types";
 
-export const LAMBDA_ID_FLOOR = 0;
-
-export const ROW_ID = LAMBDA_ID_FLOOR - 1;
-
-export const users: TableModel = {
+const users: TableModel = {
   fields: {
     age: { column: "age", type: FLOAT },
     name: { column: "name", type: TEXT },
@@ -37,7 +26,7 @@ export const users: TableModel = {
   },
 };
 
-export interface UserDoc {
+interface UserDoc {
   age: number;
   name: string;
   tags: string[];
@@ -50,20 +39,9 @@ export interface UserDoc {
   nope: number[][][];
 }
 
-export type Builder = (doc: ValueProxy<UserDoc>) => StagedObject;
+export type Builder = ExpressionBuilder<UserDoc>;
 
-export function NewContext(): DecodingContext {
-  const context = new DecodingContext({
-    ...RefusingCompilers(),
-    expression: CompileExpression,
-  });
-  context.bind(ROW_ID, new ColumnRowSource(AliasedColumns("t"), users));
-  return context;
-}
-
-export function Compile(build: Builder): Compiled {
-  return CompileExpression(build(ValueProxy.arg(ROW_ID)).build(), NewContext());
-}
+export const { NewContext, Compile } = ExpressionFixture<UserDoc>(users);
 
 export const TAGS = `"t"."tags"`;
 
@@ -71,10 +49,6 @@ export const EXTRA = `("t"."_extra" -> 'nope')`;
 
 export function Guarded(operand: string, body: string): string {
   return `(CASE WHEN jsonb_typeof(${operand}) = 'array' THEN ${body} END)`;
-}
-
-export function AsText(sql: string): string {
-  return `(CASE WHEN jsonb_typeof(${sql}) = 'string' THEN (${sql} #>> '{}') END)`;
 }
 
 export function Element(alias: string): string {

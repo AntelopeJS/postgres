@@ -1,14 +1,10 @@
 import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
-import {
-  QueryStage,
-  type StagedObject,
-} from "@antelopejs/interface-database/common";
+import { QueryStage } from "@antelopejs/interface-database/common";
 
-import { Occurrences, RefusingCompilers } from "./spec-fixture";
-import type { Compiled } from "../../implementations/database/sql";
+import { Occurrences } from "./spec-fixture";
+import { ExpressionFixture, Keys, ROW_ID } from "./expression-fixture";
 import type { TableModel } from "../../implementations/database/fields";
-import { DecodingContext } from "../../implementations/database/context";
 import {
   CompileExpression,
   STAGES,
@@ -27,9 +23,7 @@ import {
   TIMESTAMP,
 } from "../../implementations/database/types";
 
-const LAMBDA_ID_FLOOR = 0;
-const ROW_ID = LAMBDA_ID_FLOOR - 1;
-const OTHER_ROW_ID = LAMBDA_ID_FLOOR - 2;
+const OTHER_ROW_ID = ROW_ID - 1;
 
 const users: TableModel = {
   fields: {
@@ -44,20 +38,7 @@ const users: TableModel = {
   },
 };
 
-type Builder = (doc: ValueProxy<any>) => StagedObject;
-
-function NewContext(): DecodingContext {
-  const context = new DecodingContext({
-    ...RefusingCompilers(),
-    expression: CompileExpression,
-  });
-  context.bind(ROW_ID, new ColumnRowSource(AliasedColumns("t"), users));
-  return context;
-}
-
-function Compile(build: Builder): Compiled {
-  return CompileExpression(build(ValueProxy.arg(ROW_ID)).build(), NewContext());
-}
+const { NewContext, Compile } = ExpressionFixture(users);
 
 const METADATA = `"t"."metadata"`;
 const NAME = `"t"."name"`;
@@ -74,10 +55,6 @@ function HasFields(operand: string, fields: string): string {
 function Merged(left: string, right: string, alias: string): string {
   const column = `"${alias}"."merged"`;
   return `(SELECT ${column} FROM (SELECT ${left} || ${right} AS "merged") AS "${alias}" WHERE jsonb_typeof(${column}) = 'object')`;
-}
-
-function Keys(operand: string, alias: string): string {
-  return `(SELECT COALESCE(jsonb_agg("${alias}"."key" ORDER BY "${alias}"."ord"), '[]'::jsonb) FROM jsonb_object_keys(${operand}) WITH ORDINALITY AS "${alias}"("key", "ord"))`;
 }
 
 function Values(operand: string, alias: string): string {
