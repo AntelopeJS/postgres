@@ -10,7 +10,6 @@ import {
   NotesRoot,
   Occurrences,
   Root,
-  SELECTED_ROW_CONDITIONS,
   WrittenSql as Sql,
   UnchangedRows,
   Write,
@@ -26,6 +25,7 @@ import {
   Changes,
   Drops,
   Update,
+  Updates,
 } from "./writes-update-fixture";
 
 const NTH_ROW = 0;
@@ -33,20 +33,6 @@ const NTH_ROW = 0;
 const RECORDED_ARGUMENT = 1;
 
 const RESPELLED = 2;
-
-/**
- * The whole statement a `get(k).update(…)` compiles to, given its `SET` list.
- *
- * The key a payload asserts is a parameter rather than something a spec appends, because the
- * conjunct that keeps unchanged rows out of the count comes after it.
- */
-function Updates(assignments: string, asserted?: string): string {
-  const narrowed = asserted ? ` AND ${asserted}` : "";
-  return (
-    `${UPDATE} ${assignments} WHERE ${SELECTED_ROW_CONDITIONS}` +
-    `${narrowed} AND ${UnchangedRows(assignments)}`
-  );
-}
 
 /**
  * An `update` over a selection that answers one row without being a `get`.

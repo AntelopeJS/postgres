@@ -9,7 +9,6 @@ import {
   CrossInstanceRoot,
   expectBalancedLedger,
   FROM_TABLE,
-  Occurrences,
   ROOT_ALIAS,
   ROW_COLUMNS,
   Root,
@@ -23,8 +22,6 @@ const DELETE_FROM = `DELETE FROM ${TABLE} AS "${ROOT_ALIAS}"`;
 const DELETE_STAGE = "delete";
 const KEY = "k";
 const NAME = "a";
-
-const NESTING_LEVELS = 2;
 
 const SLICE_OFFSET = 2;
 const SLICE_COUNT = 5;
@@ -151,14 +148,6 @@ describe("the delete statement", () => {
     const written = Write(Root().get(KEY).delete());
     expect(Sql(written)).to.contain(`("${ROOT_ALIAS}"."_id" = ($2::text))`);
     expect(written.context.params.all()).to.deep.equal(["", KEY]);
-  });
-
-  it("renders the relation exactly once, however deep the pipeline wrapped it", () => {
-    const written = Wrapped();
-    expect(Occurrences(Sql(written), `${ROW_COLUMNS} ${FROM_TABLE}`)).to.equal(
-      1,
-    );
-    expect(Occurrences(Sql(written), "SELECT")).to.equal(NESTING_LEVELS);
   });
 
   it("refuses a relation that no longer knows its table, naming what is missing", () => {

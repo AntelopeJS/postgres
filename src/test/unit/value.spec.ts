@@ -199,9 +199,9 @@ function LambdaStage(func: QueryStage<"func">): RecordedFunction {
   return RecordedLambda(QueryStage("update", { by: "function" }, func), 0);
 }
 
-describe("DecodeFunction", () => {
-  const emptyTable = { fields: {} };
+const emptyTable = { fields: {} };
 
+describe("DecodeFunction", () => {
   it("binds each lambda parameter for the duration of the decode", () => {
     const recorded = NewRecorded();
     const context = NewContext(recorded);
@@ -281,7 +281,6 @@ describe("DecodeFunction", () => {
 });
 
 describe("WithBoundArguments", () => {
-  const emptyTable = { fields: {} };
   const REFUSED = "the compilation this spans refuses the body";
 
   it("unbinds even when a compilation that is not a decode throws", () => {

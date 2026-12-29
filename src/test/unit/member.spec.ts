@@ -76,20 +76,29 @@ const WITH_GENERATED: TableModel = {
   external: { schema: "public", table: "t", key: [] },
 };
 
+type SplitDocument =
+  | Record<string, bigint | Buffer>
+  | { _id: string; count: number | string }
+  | { stamp: string | ValueProxy<string> | Query<string> };
+
+function SplitOf(
+  document: SplitDocument,
+  model: TableModel,
+  mode: ExternalWriteMode,
+  compilers = RefusingCompilers(),
+) {
+  const view = ClassifyMember(document).document;
+  expect(view).to.not.equal(undefined);
+  return view
+    ? SplitExternalPayload(view, model, new DecodingContext(compilers), mode)
+    : undefined;
+}
+
 function Split(
   document: Map<string, bigint | Buffer>,
   mode: ExternalWriteMode,
 ) {
-  const view = ClassifyMember(Object.fromEntries(document)).document;
-  expect(view).to.not.equal(undefined);
-  return view
-    ? SplitExternalPayload(
-        view,
-        WITH_GENERATED,
-        new DecodingContext(RefusingCompilers()),
-        mode,
-      )
-    : undefined;
+  return SplitOf(Object.fromEntries(document), WITH_GENERATED, mode);
 }
 
 interface Cyclic {
@@ -191,16 +200,7 @@ describe("a key field read as a number, beside _id's text", () => {
   };
 
   function Insert(document: { _id: string; count: number | string }) {
-    const view = ClassifyMember(document).document;
-    expect(view).to.not.equal(undefined);
-    return view
-      ? SplitExternalPayload(
-          view,
-          KEYED,
-          new DecodingContext(RefusingCompilers()),
-          "insert",
-        )
-      : undefined;
+    return SplitOf(document, KEYED, "insert");
   }
 
   it("settles to _id's claim when the number is the one _id spells", () => {
@@ -228,17 +228,11 @@ describe("what a write keeps to validate before it runs", () => {
   function RawOf(document: {
     stamp: string | ValueProxy<string> | Query<string>;
   }) {
-    const view = ClassifyMember(document).document;
-    expect(view).to.not.equal(undefined);
-    const context = new DecodingContext({
+    return SplitOf(document, WRITABLE, "update", {
       ...RefusingCompilers(),
       expression: () => COMPILED,
       subquery: () => COMPILED,
-    });
-    return view
-      ? SplitExternalPayload(view, WRITABLE, context, "update").assignments[0]
-          .raw
-      : undefined;
+    })?.assignments[0].raw;
   }
 
   it("keeps a constant", () => {

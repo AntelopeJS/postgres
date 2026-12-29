@@ -4,7 +4,7 @@ import { QueryStage } from "@antelopejs/interface-database/common";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { Schemas } from "../../implementations/database/schema";
-import { ParamLedgerOf, WhileConfigured } from "./spec-fixture";
+import { ParamLedgerOf, Rejection, WhileConfigured } from "./spec-fixture";
 import { FLOAT, TEXT } from "../../implementations/database/types";
 import type { TableModel } from "../../implementations/database/fields";
 import { DecodingContext } from "../../implementations/database/context";
@@ -28,7 +28,6 @@ import {
 import {
   type Relation,
   SetProjection,
-  type TableOrigin,
   TableRelation,
 } from "../../implementations/database/relation";
 
@@ -56,12 +55,8 @@ const StubOrigin: OriginResolver = (schemaId, tableId) => ({
   index: (name) => [name],
 });
 
-function NewOrigin(): TableOrigin {
-  return StubOrigin(SCHEMA_ID, TABLE_ID);
-}
-
 function RowMode(): Relation {
-  return TableRelation(TABLE, ROOT_ALIAS, NewOrigin());
+  return TableRelation(TABLE, ROOT_ALIAS, StubOrigin(SCHEMA_ID, TABLE_ID));
 }
 
 function ValueMode(): Relation {
@@ -179,8 +174,6 @@ const BAD_SCHEMA: SchemaDefinition = {
 const WRITE_STAGE = "'insert'";
 const CURSOR_HINT = "cursor";
 
-const NEVER_REFUSED = "the compilation was expected to be refused";
-
 /**
  * A `reqId` the interface's own counter can never allocate, in a range no sibling spec claims.
  *
@@ -242,18 +235,6 @@ function TableOf(schemaId: string) {
   return instance.table(TABLE_ID);
 }
 
-async function Refusal(work: Promise<unknown>): Promise<Error> {
-  try {
-    await work;
-  } catch (err) {
-    if (!(err instanceof Error)) {
-      throw err;
-    }
-    return err;
-  }
-  throw new Error(NEVER_REFUSED);
-}
-
 describe("the statement a cursor declares", () => {
   let baseline = 0;
 
@@ -269,7 +250,7 @@ describe("the statement a cursor declares", () => {
   it("refuses a terminal write by name, having built its root", async () => {
     const log = OpenRecorder();
     const stages = TableOf(SCHEMA_ID).insert({ name: "Alice" }).build();
-    const refused = await Refusal(WhileConfigured(Opening(stages, log)));
+    const refused = await Rejection(WhileConfigured(Opening(stages, log)));
     expect(refused.message).to.contain(WRITE_STAGE);
     expect(refused.message).to.contain(CURSOR_HINT);
     expect(log.roots).to.equal(1);
@@ -278,16 +259,16 @@ describe("the statement a cursor declares", () => {
   it("raises the changes stage's own refusal rather than one about cursors", async () => {
     const log = OpenRecorder();
     const stages = TableOf(SCHEMA_ID).changes().build();
-    const refused = await Refusal(WhileConfigured(Opening(stages, log)));
+    const refused = await Rejection(WhileConfigured(Opening(stages, log)));
     expect(refused.message).to.equal(REJECTED_STAGES.changes);
     expect(refused.message).to.not.contain(CURSOR_HINT);
   });
 
   it("awaits the readiness gate before it builds the root, where a root built first compiles against unconverged shapes", async () => {
     const log = OpenRecorder();
-    const gate = await Refusal(Schemas.register(GATED_SCHEMA_ID, BAD_SCHEMA));
+    const gate = await Rejection(Schemas.register(GATED_SCHEMA_ID, BAD_SCHEMA));
     const stages = TableOf(GATED_SCHEMA_ID).build();
-    const refused = await Refusal(WhileConfigured(Opening(stages, log)));
+    const refused = await Rejection(WhileConfigured(Opening(stages, log)));
     expect(refused).to.equal(gate);
     expect(log.roots).to.equal(0);
   });

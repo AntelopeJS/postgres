@@ -7,10 +7,11 @@ import {
 
 import { Query } from "../connection";
 import {
+  BlockedBuild,
   CaptureWarnings,
   Catalog,
-  DECLARED_INDEXES,
   DEFINITION,
+  expectIndexesBuilt,
   FIELDS,
   HoldWrites,
   Items,
@@ -126,11 +127,7 @@ describe("definitions of one schema that follow each other closely", () => {
 
   it("builds the indexes of a schema unregistered and defined again during a build", async () => {
     const schemaId = "indexes_close_unregistered";
-    await Reset(schemaId);
-    await Sync(schemaId, UNINDEXED);
-    const writes = await HoldWrites(schemaId);
-    new Schema(schemaId, UNIQUE_SKU);
-    await WaitUntil(async () => (await Catalog(schemaId)).length > 0);
+    const { writes } = await BlockedBuild(schemaId, UNIQUE_SKU);
 
     Schemas.unregister(schemaId);
     new Schema(schemaId, DEFINITION);
@@ -138,9 +135,7 @@ describe("definitions of one schema that follow each other closely", () => {
     await ReleaseWrites(writes);
     await WaitForIndexes(schemaId);
 
-    const indexes = await Catalog(schemaId);
-    expect(indexes.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
-    expect(indexes.every((index) => index.valid)).to.equal(true);
+    await expectIndexesBuilt(schemaId);
   });
 
   const PRICED: SchemaDefinition = {
@@ -162,11 +157,7 @@ describe("definitions of one schema that follow each other closely", () => {
       await ReleaseWrites(writes);
       await Promise.all([holder, waiter]);
 
-      const indexes = await Catalog(schemaId);
-      expect(indexes.map((index) => index.name)).to.deep.equal(
-        DECLARED_INDEXES,
-      );
-      expect(indexes.every((index) => index.valid)).to.equal(true);
+      await expectIndexesBuilt(schemaId);
     });
   }
 
@@ -186,8 +177,6 @@ describe("definitions of one schema that follow each other closely", () => {
     await ReleaseWrites(writes);
     await WaitForIndexes(schemaId);
 
-    const indexes = await Catalog(schemaId);
-    expect(indexes.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
-    expect(indexes.every((index) => index.valid)).to.equal(true);
+    await expectIndexesBuilt(schemaId);
   });
 });

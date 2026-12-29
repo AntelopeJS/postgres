@@ -1,7 +1,7 @@
 import { expect } from "chai";
 
 import { Occurrences, RefusingCompilers } from "./spec-fixture";
-import type { TableModel } from "../../implementations/database/fields";
+import { SCHEMA_ID, StubOrigin, TABLE_ID } from "./selection-fixture";
 import { DecodingContext } from "../../implementations/database/context";
 import {
   FLOAT,
@@ -15,7 +15,6 @@ import {
   type Relation,
   ScanColumns,
   SetProjection,
-  type TableOrigin,
   TableRelation,
   ValueRelation,
 } from "../../implementations/database/relation";
@@ -26,13 +25,6 @@ import {
   Prepare,
   Render,
 } from "../../implementations/database/render";
-
-const VEHICLES: TableModel = {
-  fields: {
-    car: { column: "car", type: TEXT },
-    price: { column: "price", type: FLOAT },
-  },
-};
 
 const TABLE = '"shop"."vehicles"';
 const ROOT_ALIAS = "t0";
@@ -59,21 +51,12 @@ const LATERAL_JOIN: JoinClause = {
   on: "true",
 };
 
-function NewOrigin(): TableOrigin {
-  return {
-    schemaId: "shop",
-    tableId: "vehicles",
-    model: VEHICLES,
-    index: (name) => [name],
-  };
-}
-
 function NewContext(): DecodingContext {
   return new DecodingContext(RefusingCompilers());
 }
 
 function NewTable(): Relation {
-  return TableRelation(TABLE, ROOT_ALIAS, NewOrigin());
+  return TableRelation(TABLE, ROOT_ALIAS, StubOrigin(SCHEMA_ID, TABLE_ID));
 }
 
 function NestedContext(): DecodingContext {
@@ -441,7 +424,7 @@ describe("ScanColumns", () => {
   function Scanning(crossInstance: boolean): string[] {
     const scanned: string[] = [];
     const relation = TableRelation(TABLE, ROOT_ALIAS, {
-      ...NewOrigin(),
+      ...StubOrigin(SCHEMA_ID, TABLE_ID),
       crossInstanceScan: (name) => scanned.push(name),
     });
     relation.crossInstance = crossInstance;

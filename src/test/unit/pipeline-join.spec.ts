@@ -1,16 +1,14 @@
 import { expect } from "chai";
-import { Query } from "@antelopejs/interface-database/query";
-import {
-  QueryStage,
-  type StagedObject,
-} from "@antelopejs/interface-database/common";
+import type { Stream } from "@antelopejs/interface-database";
 
 import { ID_COLUMN } from "../../implementations/database/utils";
 import {
   Apply,
+  DeleteBehind,
   FROM_TABLE,
   OTHER_TABLE,
   Other,
+  type Person,
   type Product,
   ProductColumns,
   ProductDocument,
@@ -27,8 +25,6 @@ const RIGHT_ALIAS = "t1";
 
 /** The alias the right becomes addressable at once it is a FROM item of the left. */
 const JOIN_ALIAS = "t2";
-
-const DELETE_STAGE = "delete";
 
 const MATCHED_NAME = "widget";
 
@@ -58,8 +54,8 @@ function Joined(kind: string, projection: string): string {
   );
 }
 
-function InnerPrice() {
-  return Root().joinInner(
+function InnerPrice(rows: Stream<Person> = Root()) {
+  return rows.joinInner(
     Other(),
     (left, right) => left.key("name").eq(right.key("name")),
     (_left, right) => right.cast<Product>().key("price"),
@@ -107,34 +103,16 @@ function LeftValueRight() {
 }
 
 function Sliced() {
-  return Root()
-    .slice(SLICE_OFFSET, SLICE_COUNT)
-    .joinInner(
-      Other(),
-      (left, right) => left.key("name").eq(right.key("name")),
-      (_left, right) => right.cast<Product>().key("price"),
-    );
+  return InnerPrice(Root().slice(SLICE_OFFSET, SLICE_COUNT));
 }
 
 function Ordered() {
-  return Root()
-    .orderBy("name")
-    .joinInner(
-      Other(),
-      (left, right) => left.key("name").eq(right.key("name")),
-      (_left, right) => right.cast<Product>().key("price"),
-    );
+  return InnerPrice(Root().orderBy("name"));
 }
 
 /** A left that bound a parameter of its own before the right's root bound one. */
 function Filtered() {
-  return Root()
-    .filter((doc) => doc.key("name").eq(MATCHED_NAME))
-    .joinInner(
-      Other(),
-      (left, right) => left.key("name").eq(right.key("name")),
-      (_left, right) => right.cast<Product>().key("price"),
-    );
+  return InnerPrice(Root().filter((doc) => doc.key("name").eq(MATCHED_NAME)));
 }
 
 function Chained() {
@@ -143,16 +121,6 @@ function Chained() {
     (left, right) => left.eq(right.key("price")),
     (_left, right) => right.cast<Product>().key("name"),
   );
-}
-
-/**
- * A `delete` behind a join, recorded the way the contract records one.
- *
- * A join yields a stream the contract gives no `delete` to, so the stage is appended rather than
- * chained — the refusal is the compiler's rather than the type system's.
- */
-function Deleting(): StagedObject {
-  return new Query<number>(QueryStage(DELETE_STAGE), InnerPrice());
 }
 
 describe("the join stage", () => {
@@ -190,7 +158,7 @@ describe("the join stage", () => {
   });
 
   it("refuses a write after it, the relation no longer knowing a table", () => {
-    expect(() => Write(Deleting())).to.throw(
+    expect(() => Write(DeleteBehind(InnerPrice()))).to.throw(
       "A row-mode relation must carry the origin of its table",
     );
   });

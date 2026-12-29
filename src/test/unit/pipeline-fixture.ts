@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import assert from "node:assert";
-import { SchemaInstance } from "@antelopejs/interface-database";
+import { Query, SchemaInstance } from "@antelopejs/interface-database";
 import {
   type DeepPartial,
   QueryStage,
@@ -85,7 +85,7 @@ export interface Product {
   price: number;
 }
 
-export interface Note {
+interface Note {
   summary: string;
 }
 
@@ -94,7 +94,7 @@ interface Profile {
   skills: string[];
 }
 
-export interface Directory {
+interface Directory {
   people: Person;
   products: Product;
   notes: Note;
@@ -197,7 +197,7 @@ export const DOCUMENT = PeopleDocument(ROOT_ALIAS);
  * Transcribed for {@link PeopleDocument}'s reason. The alias is a parameter because a relation the
  * pipeline wrapped spells the list once per nesting level, each against the level below it.
  */
-export function PeopleColumns(alias: string): string {
+function PeopleColumns(alias: string): string {
   return (
     `"${alias}"."_id", "${alias}"."_instance", "${alias}"."name", "${alias}"."age",` +
     ` "${alias}"."isActive", "${alias}"."joined", "${alias}"."meta", "${alias}"."_extra"`
@@ -561,6 +561,14 @@ export function expectBalancedLedger(written: Written[]): void {
     const ledger = ReadStatementLedger(one);
     expect(ledger.referenced).to.deep.equal(ledger.bound);
   }
+}
+
+/**
+ * A `delete` behind a query whose stream gives it no `delete`, recorded the way the contract
+ * records one — the refusal under test is the compiler's rather than the type system's.
+ */
+export function DeleteBehind(query: StagedObject): StagedObject {
+  return new Query<number>(QueryStage("delete"), query);
 }
 
 /** The bind ledger of a compiled write — see {@link ParamLedgerOf} for what it catches. */

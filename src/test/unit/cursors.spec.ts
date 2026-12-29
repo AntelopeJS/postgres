@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { Rejection } from "./spec-fixture";
 import {
   CloseOneCursor,
   CountOpenCursors,
@@ -17,17 +18,17 @@ import {
   IDLE_TIMEOUT_OPTION,
   NEXT_TURN_MS,
   NextReqId,
+  ONE_FETCH,
   OverflowEndings,
   Read,
   REAP_WINDOW_MS,
   REAPED_AFTER_MS,
   REAPING,
   Recorder,
-  Rejection,
-  RELEASE,
   Reopening,
   Requesting,
   Rows,
+  TWO_FETCHES,
 } from "./cursors-fixture";
 
 describe("the cursor registry", () => {
@@ -61,14 +62,7 @@ describe("the cursor registry", () => {
       [1, 2, 3],
       [4, 5],
     ]);
-    expect(log.statements).to.deep.equal([
-      BEGIN,
-      DECLARE,
-      FETCH,
-      FETCH,
-      CLOSE_AND_ROLLBACK,
-      RELEASE,
-    ]);
+    expect(log.statements).to.deep.equal(TWO_FETCHES);
     expect(log.releases).to.equal(1);
   });
 
@@ -76,26 +70,14 @@ describe("the cursor registry", () => {
     const log = Recorder();
     const open = Requesting(log, [Rows(1, 2)]);
     expect(await Drain(NextReqId(), open)).to.deep.equal([[1, 2]]);
-    expect(log.statements).to.deep.equal([
-      BEGIN,
-      DECLARE,
-      FETCH,
-      CLOSE_AND_ROLLBACK,
-      RELEASE,
-    ]);
+    expect(log.statements).to.deep.equal(ONE_FETCH);
   });
 
   it("answers an empty first batch over a cursor that read no rows", async () => {
     const log = Recorder();
     const open = Requesting(log, [Rows()]);
     expect(await Read(NextReqId(), open)).to.deep.equal([]);
-    expect(log.statements).to.deep.equal([
-      BEGIN,
-      DECLARE,
-      FETCH,
-      CLOSE_AND_ROLLBACK,
-      RELEASE,
-    ]);
+    expect(log.statements).to.deep.equal(ONE_FETCH);
     expect(log.releases).to.equal(1);
   });
 });
@@ -188,13 +170,7 @@ describe("the cursor registry", () => {
     const open = Requesting(log, [Rows(1, 2, 3), Rows(4)]);
     expect(await Read(reqId, open)).to.deep.equal([1, 2, 3]);
     await CloseOneCursor(reqId);
-    expect(log.statements).to.deep.equal([
-      BEGIN,
-      DECLARE,
-      FETCH,
-      CLOSE_AND_ROLLBACK,
-      RELEASE,
-    ]);
+    expect(log.statements).to.deep.equal(ONE_FETCH);
     expect(log.releases).to.equal(1);
     expect(CountOpenCursors()).to.equal(baseline);
   });
@@ -230,14 +206,7 @@ describe("the cursor registry", () => {
     log.resumeFetch();
     expect(await reading).to.deep.equal([]);
     await closing;
-    expect(log.statements).to.deep.equal([
-      BEGIN,
-      DECLARE,
-      FETCH,
-      FETCH,
-      CLOSE_AND_ROLLBACK,
-      RELEASE,
-    ]);
+    expect(log.statements).to.deep.equal(TWO_FETCHES);
     expect(log.releases).to.equal(1);
     expect(CountOpenCursors()).to.equal(baseline);
   });

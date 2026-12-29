@@ -1,6 +1,6 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
-import { WhileConfigured } from "./spec-fixture";
+import { Rejection, WhileConfigured } from "./spec-fixture";
 import type { TableOrigin } from "../../implementations/database/relation";
 import {
   CloseOneFeed,
@@ -120,4 +120,14 @@ export function Step(
   ...between: QueryStage[]
 ) {
   return ReadFeedEvents(reqId, Stages(...between), read);
+}
+
+/** Runs one poll inside a feed expecting it to reject, and answers the rejection message. */
+export function RefusalOf(
+  read: FeedEnvironment,
+  ...stages: QueryStage[]
+): Promise<string> {
+  return Feed(
+    async (reqId) => (await Rejection(Step(reqId, read, ...stages))).message,
+  );
 }

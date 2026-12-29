@@ -158,28 +158,9 @@ describe("the row bounds slice and nth emit", () => {
       Number.POSITIVE_INFINITY,
     ]);
   });
-
-  it("bounds both ends and truncates, so no bound raises 22003 or 22023", () => {
-    expect(Apply(Root().slice(0, 1e20)).relation.limit).to.contain(
-      "LEAST(GREATEST(trunc(($2::double precision)), 0), 2147483647)",
-    );
-  });
-
-  it("leaves an unreadable bound NULL, which reads as no bound rather than none", () => {
-    const limit = Apply(Root().slice(0, 2)).relation.limit;
-    expect(limit).to.contain("CASE WHEN ($2::double precision) < 'NaN'");
-    expect(limit).to.not.contain("GREATEST(($2::double precision), 0)");
-  });
 });
 
 describe("the slice stage", () => {
-  it("bounds both ends and hands the driver a bigint", () => {
-    const { relation, context } = Apply(Root().slice(1, 2));
-    expect(relation.offset).to.equal(OFFSET_BOUND);
-    expect(relation.limit).to.equal(COUNT_BOUND);
-    expect(context.params.all()).to.deep.equal([1, 2]);
-  });
-
   it("sets only the offset when no count is given", () => {
     const { relation, context } = Apply(Root().slice(3));
     expect(relation.offset).to.equal(OFFSET_BOUND);
