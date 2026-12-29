@@ -10,17 +10,15 @@ import { Connect, Disconnect, Query } from "../connection";
 import { Schemas } from "../implementations/database/schema";
 import { StartReaper } from "../implementations/database/reaper";
 import {
-  Catalog,
-  DECLARED_INDEXES,
+  BlockedBuild,
   DEFINITION,
+  expectIndexesBuilt,
   FIELDS,
-  HoldWrites,
   Items,
   ReleaseWrites,
   Reset,
   Sync,
   UNINDEXED,
-  WaitUntil,
 } from "./indexes-fixture";
 
 interface Tables {
@@ -61,25 +59,10 @@ function expectEveryFormRejected(
   }
 }
 
-async function BlockedBuild(schemaId: string) {
-  await Reset(schemaId);
-  await Sync(schemaId, UNINDEXED);
-  const writes = await HoldWrites(schemaId);
-  const schema = new Schema<Tables>(schemaId, DEFINITION);
-  await WaitUntil(async () => (await Catalog(schemaId)).length > 0);
-  return { schema, writes };
-}
-
-async function expectIndexesBuilt(schemaId: string, names: string[]) {
-  const indexes = await Catalog(schemaId);
-  expect(indexes.map((index) => index.name)).to.deep.equal(names);
-  expect(indexes.every((index) => index.valid)).to.equal(true);
-}
-
 describe("waitForIndexes", () => {
   it("resolves once the indexes are built, while another query answers before", async () => {
     const schemaId = "wait_indexes_built";
-    const { schema, writes } = await BlockedBuild(schemaId);
+    const { schema, writes } = await BlockedBuild<Tables>(schemaId);
     const waits = SendEveryForm(schema);
     const count = schema.instance().table("items").count().run();
 
@@ -87,7 +70,7 @@ describe("waitForIndexes", () => {
 
     await ReleaseWrites(writes);
     expect(await Promise.allSettled(waits)).to.deep.equal(EVERY_FORM_RESOLVED);
-    await expectIndexesBuilt(schemaId, DECLARED_INDEXES);
+    await expectIndexesBuilt(schemaId);
   });
 
   it("rejects with the reason a build failed, lets writes through, and resolves once a definition builds the indexes", async () => {
@@ -116,7 +99,7 @@ describe("waitForIndexes", () => {
   it("rejects when a disconnect stops the build, and resolves once a definition builds the indexes", async () => {
     const schemaId = "wait_indexes_stopped";
     const options = GetOptions();
-    const { schema, writes } = await BlockedBuild(schemaId);
+    const { schema, writes } = await BlockedBuild<Tables>(schemaId);
     const waiting = WaitInEveryForm(schema);
 
     const disconnected = Disconnect();
@@ -131,7 +114,7 @@ describe("waitForIndexes", () => {
 
     const repaired = new Schema<Tables>(schemaId, DEFINITION);
     expect(await WaitInEveryForm(repaired)).to.deep.equal(EVERY_FORM_RESOLVED);
-    await expectIndexesBuilt(schemaId, DECLARED_INDEXES);
+    await expectIndexesBuilt(schemaId);
   });
 
   it("rejects for a schema that is no longer registered, whose indexes nothing builds", async () => {

@@ -3,6 +3,8 @@ import { expect } from "chai";
 import { type CatalogOptions, GetOptions } from "../config";
 import { Connect, Query } from "../connection";
 import { Info } from "../implementations/catalog";
+import { Altered } from "./probe-fixture";
+import { Refusal } from "./sales";
 
 const EXTERNAL = "external";
 const WRONG_PASSWORD = "not-the-password";
@@ -12,22 +14,6 @@ const NO_DATABASE = "antelopejs_missing";
 interface Restorable {
   url: string;
   catalog: CatalogOptions;
-}
-
-async function Refusal<T>(work: () => PromiseLike<T>): Promise<string> {
-  try {
-    await work();
-  } catch (err) {
-    if (!(err instanceof Error)) throw err;
-    return err.message;
-  }
-  throw new Error("the call was expected to be refused");
-}
-
-function Altered(url: string, change: (target: URL) => void): string {
-  const target = new URL(url);
-  change(target);
-  return target.toString();
 }
 
 describe("an external instance whose first connection fails", () => {

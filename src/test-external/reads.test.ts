@@ -7,8 +7,7 @@ import {
 import {
   Native,
   NativeCount,
-  REGISTRATION_TIMEOUT_MS,
-  RegisterSales,
+  RegisterSalesBefore,
   type SalesRow as Row,
   type SalesTables,
 } from "./sales";
@@ -34,9 +33,8 @@ function NextDay(iso: string): Date {
 }
 
 describe("listing an external relation as a TableView does", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   it("lists with an enum filter, a (?i) search, a sort and a page, as a TableView does", async () => {
@@ -136,9 +134,8 @@ describe("listing an external relation as a TableView does", () => {
 });
 
 describe("reading an external row by key", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   it("gets a row by its bigint key as a string _id, with exact bigints and true instants", async () => {
@@ -199,9 +196,8 @@ describe("reading an external row by key", () => {
 });
 
 describe("reading across external relations", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   it("resolves a foreign field: lookup from a bigint foreign key to the account's _id", async () => {
@@ -258,9 +254,8 @@ describe("reading across external relations", () => {
 });
 
 describe("the _id of relations without a single-column primary key", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   it("answers a composite key's _id as its parts, and gets the row back by it", async () => {
@@ -303,9 +298,8 @@ describe("the _id of relations without a single-column primary key", () => {
 });
 
 describe("a union of external relations", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   it("answers a row that has no key, where an outer join matched it", async () => {
@@ -323,9 +317,8 @@ describe("a union of external relations", () => {
 });
 
 describe("instances over an external relation", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   it("reads every row through CROSS_INSTANCE, since an external relation has no instances", async () => {

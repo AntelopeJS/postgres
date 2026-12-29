@@ -1,4 +1,5 @@
 import type { Stream } from "@antelopejs/interface-database";
+import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { AcquireClient } from "../connection";
 import { Render } from "../implementations/database/render";
@@ -15,7 +16,8 @@ interface ExplainRow {
   "QUERY PLAN": [{ Plan: { "Total Cost": number } }];
 }
 
-function Compile<T>(stream: Stream<T>) {
+/** Compiles a stream or aggregate query into SQL and its bound parameters. */
+export function CompileStream(stream: { build(): QueryStage[] }) {
   const context = new DecodingContext({
     expression: CompileExpression,
     subquery: CompileSubquery,
@@ -26,9 +28,32 @@ function Compile<T>(stream: Stream<T>) {
   return { sql: Render(relation), params: context.params.all() };
 }
 
+/** Runs EXPLAIN on `stream` inside a rolled-back transaction with each named planner method off. */
+export async function ExplainText(
+  stream: { build(): QueryStage[] },
+  disabled: readonly string[],
+): Promise<string> {
+  const compiled = CompileStream(stream);
+  const client = await AcquireClient();
+  try {
+    await client.query("BEGIN");
+    for (const method of disabled) {
+      await client.query(`SET LOCAL enable_${method} = off`);
+    }
+    const plan = await client.query<{ "QUERY PLAN": string }>(
+      `EXPLAIN ${compiled.sql}`,
+      compiled.params,
+    );
+    return plan.rows.map((row) => row["QUERY PLAN"]).join("\n");
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+}
+
 /** What PostgreSQL expects a stream to cost, which no load on the machine moves. */
 export async function PlanCost<T>(stream: Stream<T>): Promise<number> {
-  const compiled = Compile(stream);
+  const compiled = CompileStream(stream);
   const client = await AcquireClient();
   try {
     const plan = await client.query<ExplainRow>(

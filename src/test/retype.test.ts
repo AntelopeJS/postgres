@@ -2,9 +2,7 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetOptions } from "../config";
-import { Query } from "../connection";
-import { QuoteIdentifier } from "../implementations/database/sql";
-import { SchemaName } from "../implementations/database/identifier";
+import { Reset } from "./indexes-fixture";
 import { WaitForIndexes } from "../implementations/database/schema";
 
 type Stored = string | number | null | Record<string, number>;
@@ -32,9 +30,7 @@ describe("a column whose declared type changes under destructive migrations", ()
 
   beforeEach(async () => {
     GetOptions().migrations = "destructive";
-    await Query(
-      `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(SCHEMA))} CASCADE`,
-    );
+    await Reset(SCHEMA);
   });
 
   afterEach(() => {

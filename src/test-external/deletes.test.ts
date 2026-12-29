@@ -10,6 +10,7 @@ import {
   Native,
   REGISTRATION_TIMEOUT_MS,
   RegisterSales,
+  RegisterSalesBefore,
   type SalesRow,
   type SalesTables,
 } from "./sales";
@@ -59,9 +60,8 @@ function Rows(table: string) {
 }
 
 describe("an external write that waits for a row another transaction changes", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   for (const each of TABLES) {
@@ -313,9 +313,8 @@ for (const each of UNCOUNTED) {
       }
     }
 
-    before(async function () {
-      this.timeout(REGISTRATION_TIMEOUT_MS);
-      sales = await RegisterSales();
+    RegisterSalesBefore((schema) => {
+      sales = schema;
     });
 
     beforeEach(async () => {

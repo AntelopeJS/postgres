@@ -1,26 +1,16 @@
 import { expect } from "chai";
-import type { Stream } from "@antelopejs/interface-database";
-import {
+import type {
   Schema,
-  type SchemaDefinition,
+  SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { AcquireClient, Query } from "../connection";
-import { Render } from "../implementations/database/render";
-import { QuoteIdentifier } from "../implementations/database/sql";
-import { BuildRoot } from "../implementations/database/selection";
-import { DecodingContext } from "../implementations/database/context";
-import { CompileSubquery } from "../implementations/database/subquery";
-import { CompileExpression } from "../implementations/database/expression";
+import { Query } from "../connection";
 import {
   QualifiedName,
   SchemaName,
 } from "../implementations/database/identifier";
-import {
-  ApplyStages,
-  CompileRelation,
-} from "../implementations/database/pipeline";
-import { WaitForIndexes } from "../implementations/database/schema";
+import { DefineSchema, Reset } from "./indexes-fixture";
+import { ExplainText } from "./plan-cost";
 
 interface Owner {
   _id: string;
@@ -109,29 +99,6 @@ async function MatchesById(
   );
 }
 
-async function PlanOverIndexes<T>(stream: Stream<T>): Promise<string> {
-  const context = new DecodingContext({
-    expression: CompileExpression,
-    subquery: CompileSubquery,
-    relation: CompileRelation,
-  });
-  const root = BuildRoot(stream.build(), context);
-  const sql = Render(ApplyStages(root.relation, root.rest, context));
-  const client = await AcquireClient();
-  try {
-    await client.query("BEGIN");
-    await client.query("SET LOCAL enable_seqscan = off");
-    const plan = await client.query<{ "QUERY PLAN": string }>(
-      `EXPLAIN ${sql}`,
-      context.params.all(),
-    );
-    return plan.rows.map((row) => row["QUERY PLAN"]).join("\n");
-  } finally {
-    await client.query("ROLLBACK");
-    client.release();
-  }
-}
-
 async function StoreList(id: string, stored: string | null): Promise<void> {
   const lists = QualifiedName(SchemaName(SCHEMA_ID), "lists");
   await Query(
@@ -141,13 +108,11 @@ async function StoreList(id: string, stored: string | null): Promise<void> {
 }
 
 async function SeedTables(): Promise<void> {
-  await Query(
-    `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(SCHEMA_ID))} CASCADE`,
-  );
-  schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
-  await WaitForIndexes(SCHEMA_ID);
-  await schema.createInstance(INSTANCE).run();
-  await schema.createInstance(OTHER_INSTANCE).run();
+  await Reset(SCHEMA_ID);
+  schema = await DefineSchema<Tables>(SCHEMA_ID, DEFINITION, [
+    INSTANCE,
+    OTHER_INSTANCE,
+  ]);
   await Table("owners").insert(OWNER_NAMES.map(MakeOwner)).run();
   await Table("owners", OTHER_INSTANCE)
     .insert(FOREIGN_NAMES.map(MakeOwner))
@@ -175,7 +140,7 @@ describe("a lookup on an array local key", () => {
     });
 
     it(`finds the rows through the index over '${otherKey}'`, async () => {
-      expect(await PlanOverIndexes(OwnersBy(otherKey))).to.match(
+      expect(await ExplainText(OwnersBy(otherKey), ["seqscan"])).to.match(
         /Index Cond: .*= ANY/,
       );
     });

@@ -2,7 +2,6 @@ import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 import type { StagedObject } from "@antelopejs/interface-database/common";
 
-import { AcquireClient } from "../connection";
 import { Render } from "../implementations/database/render";
 import { BuildRoot } from "../implementations/database/selection";
 import { DecodingContext } from "../implementations/database/context";
@@ -15,8 +14,10 @@ import {
 import {
   Native,
   NativeCount,
+  PlanOf,
   REGISTRATION_TIMEOUT_MS,
   RegisterSales,
+  RegisterSalesBefore,
   type SalesTables,
 } from "./sales";
 
@@ -32,7 +33,7 @@ function Table(tableId: string) {
  * The plan the database chooses for a read, with sequential scans priced out, so the answer says
  * whether an index *can* serve the read rather than whether the statistics of the day prefer it.
  */
-async function Plan(query: StagedObject): Promise<string> {
+function Plan(query: StagedObject): Promise<string> {
   const context = new DecodingContext({
     expression: CompileExpression,
     subquery: CompileSubquery,
@@ -40,24 +41,12 @@ async function Plan(query: StagedObject): Promise<string> {
   });
   const root = BuildRoot(query.build(), context);
   const sql = Render(ApplyStages(root.relation, root.rest, context));
-  const client = await AcquireClient();
-  try {
-    await client.query("SET enable_seqscan = off");
-    const plan = await client.query<{ "QUERY PLAN": string }>(
-      `EXPLAIN ${sql}`,
-      context.params.all(),
-    );
-    return plan.rows.map((row) => String(row["QUERY PLAN"])).join("\n");
-  } finally {
-    await client.query("RESET enable_seqscan");
-    client.release();
-  }
+  return PlanOf(sql, context.params.all());
 }
 
 describe("an external key that its column cannot hold", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   for (const [table, key] of [
@@ -85,9 +74,8 @@ describe("an external key that its column cannot hold", () => {
 });
 
 describe("the indexes that serve reads of an external relation", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   it("gets by a bigint _id through the primary key index", async () => {
@@ -133,9 +121,8 @@ describe("the indexes that serve reads of an external relation", () => {
 });
 
 describe("numbers read from an external relation's exact types", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   it("sums a numeric column exactly", async () => {
@@ -173,9 +160,8 @@ describe("numbers read from an external relation's exact types", () => {
 });
 
 describe("inequality against an external column's own type", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   const INEQUALITIES: [string, string | number, number][] = [

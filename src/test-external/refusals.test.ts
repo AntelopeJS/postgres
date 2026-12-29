@@ -3,8 +3,8 @@ import type { Schema } from "@antelopejs/interface-database/schema";
 
 import {
   Native,
-  REGISTRATION_TIMEOUT_MS,
-  RegisterSales,
+  Refusal,
+  RegisterSalesBefore,
   type SalesTables,
 } from "./sales";
 
@@ -12,16 +12,6 @@ let sales: Schema<SalesTables>;
 
 function Accounts() {
   return sales.instance().table("accounts");
-}
-
-async function Refusal(work: () => Promise<void>): Promise<string> {
-  try {
-    await work();
-  } catch (err) {
-    if (!(err instanceof Error)) throw err;
-    return err.message;
-  }
-  throw new Error("the request was expected to be refused");
 }
 
 /** The first event a feed would deliver, which is where an iterated query first reaches the module. */
@@ -44,9 +34,8 @@ async function AccountsUnchanged(): Promise<void> {
 }
 
 describe("what an external relation refuses", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
   after(AccountsUnchanged);

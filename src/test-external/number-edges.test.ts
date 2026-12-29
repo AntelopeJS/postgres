@@ -7,7 +7,8 @@ import {
   AsOwner,
   Native,
   REGISTRATION_TIMEOUT_MS,
-  RegisterSales,
+  RegisterSalesBefore,
+  ResetWritables,
   type SalesRow as Row,
   type SalesTables,
 } from "./sales";
@@ -18,19 +19,14 @@ function Table(tableId: string) {
   return sales.instance().table(tableId);
 }
 
-async function Reset(): Promise<void> {
-  await Native("DELETE FROM sales.w_accounts");
-  await Native("DELETE FROM sales.w_lines");
-}
-
 describe("numbers at the edge of what an external column holds", () => {
-  before(async function () {
-    this.timeout(REGISTRATION_TIMEOUT_MS);
-    sales = await RegisterSales();
-    await Reset();
+  RegisterSalesBefore((schema) => {
+    sales = schema;
   });
 
-  after(Reset);
+  before(ResetWritables);
+
+  after(ResetWritables);
 
   it("writes the smallest value of an integer type", async () => {
     await Table("w_lines")

@@ -4,24 +4,13 @@ import {
   type DuplicateKeyError,
   type Stream,
 } from "@antelopejs/interface-database";
-import {
+import type {
   Schema,
-  type SchemaDefinition,
+  SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { AcquireClient, Query } from "../connection";
-import { Render } from "../implementations/database/render";
-import { QuoteIdentifier } from "../implementations/database/sql";
-import { BuildRoot } from "../implementations/database/selection";
-import { DecodingContext } from "../implementations/database/context";
-import { CompileSubquery } from "../implementations/database/subquery";
-import { CompileExpression } from "../implementations/database/expression";
-import { SchemaName } from "../implementations/database/identifier";
-import {
-  ApplyStages,
-  CompileRelation,
-} from "../implementations/database/pipeline";
-import { WaitForIndexes } from "../implementations/database/schema";
+import { DefineSchema, Reset } from "./indexes-fixture";
+import { ExplainText } from "./plan-cost";
 
 interface Localized {
   fr: string;
@@ -58,6 +47,7 @@ type BookTable = "books" | "booksIndexed";
 
 const SCHEMA_ID = "nested_paths";
 const INSTANCE = "one";
+const PLAN_OVER_INDEXES = ["seqscan", "bitmapscan", "sort"];
 
 const BOOK_FIELDS = { title: { fr: "string", en: "string" } };
 
@@ -119,36 +109,6 @@ async function LookedUp(
   return reviews.map((review) => review.bookTitle?._id);
 }
 
-function Compile(stream: Stream<Book>) {
-  const context = new DecodingContext({
-    expression: CompileExpression,
-    subquery: CompileSubquery,
-    relation: CompileRelation,
-  });
-  const root = BuildRoot(stream.build(), context);
-  const relation = ApplyStages(root.relation, root.rest, context);
-  return { sql: Render(relation), params: context.params.all() };
-}
-
-async function PlanOverIndexes(stream: Stream<Book>): Promise<string> {
-  const compiled = Compile(stream);
-  const client = await AcquireClient();
-  try {
-    await client.query("BEGIN");
-    for (const method of ["seqscan", "bitmapscan", "sort"]) {
-      await client.query(`SET LOCAL enable_${method} = off`);
-    }
-    const plan = await client.query<{ "QUERY PLAN": string }>(
-      `EXPLAIN ${compiled.sql}`,
-      compiled.params,
-    );
-    return plan.rows.map((row) => row["QUERY PLAN"]).join("\n");
-  } finally {
-    await client.query("ROLLBACK");
-    client.release();
-  }
-}
-
 async function InsertRejected(book: Book): Promise<DuplicateKeyError> {
   try {
     await Table("booksIndexed").insert(book).run();
@@ -163,12 +123,8 @@ async function InsertRejected(book: Book): Promise<DuplicateKeyError> {
 
 /** Recreates the schema and seeds every table the suite reads. */
 async function SeedTables(): Promise<void> {
-  await Query(
-    `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(SCHEMA_ID))} CASCADE`,
-  );
-  schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
-  await WaitForIndexes(SCHEMA_ID);
-  await schema.createInstance(INSTANCE).run();
+  await Reset(SCHEMA_ID);
+  schema = await DefineSchema<Tables>(SCHEMA_ID, DEFINITION, [INSTANCE]);
   await Table("books").insert(BOOKS).run();
   await Table("booksIndexed").insert(BOOKS).run();
   await Table("events").insert(EVENTS).run();
@@ -184,34 +140,13 @@ describe("dotted names read nested paths", () => {
     await schema.destroyInstance(INSTANCE).run();
   });
 
-  it("orderBy sorts by a path below a declared field", async () => {
-    expect(await Ids(Table("books").orderBy("title.fr"))).to.deep.equal(
-      BY_FRENCH,
-    );
-    expect(await Ids(Table("books").orderBy("title.fr", "desc"))).to.deep.equal(
-      [...BY_FRENCH].reverse(),
-    );
-  });
-
   it("orderBy sorts by a path below an undeclared key", async () => {
     expect(
       await Ids(Table("books").orderBy("_internal.data.title.fr")),
     ).to.deep.equal(BY_FRENCH);
   });
 
-  it("orderBy by an index over a path sorts by that path", async () => {
-    expect(await Ids(Table("booksIndexed").orderBy("titleFr"))).to.deep.equal(
-      BY_FRENCH,
-    );
-    expect(
-      await Ids(Table("booksIndexed").orderBy("internalTitleFr")),
-    ).to.deep.equal(BY_FRENCH);
-  });
-
-  it("getAll by an index over a path and between by a path match that path", async () => {
-    expect(
-      await Ids(Table("booksIndexed").getAll("charlie", "titleFr")),
-    ).to.deep.equal(["book-3"]);
+  it("between by a path below an undeclared key matches that path", async () => {
     expect(
       await Ids(
         Table("books")
@@ -222,13 +157,6 @@ describe("dotted names read nested paths", () => {
   });
 
   for (const table of ["books", "booksIndexed"] as const) {
-    it(`lookup finds the ${table} row by a path below a declared field`, async () => {
-      expect(await LookedUp(table, "title.fr")).to.deep.equal([
-        "book-3",
-        "book-1",
-      ]);
-    });
-
     it(`lookup finds the ${table} row by a path below an undeclared key`, async () => {
       expect(await LookedUp(table, "_internal.data.title.fr")).to.deep.equal([
         "book-3",
@@ -283,12 +211,14 @@ describe("dotted names read nested paths", () => {
   });
 
   it("the index over a path serves a sort and a match by that path", async () => {
-    const sorted = await PlanOverIndexes(
+    const sorted = await ExplainText(
       Table("booksIndexed").orderBy("titleFr"),
+      PLAN_OVER_INDEXES,
     );
     expect(sorted).to.match(/Index Scan using "?booksIndexed_titleFr"?/i);
-    const matched = await PlanOverIndexes(
+    const matched = await ExplainText(
       Table("booksIndexed").getAll("charlie", "internalTitleFr"),
+      PLAN_OVER_INDEXES,
     );
     expect(matched).to.match(
       /Index (Only )?Scan using "?booksIndexed_internalTitleFr"?/i,

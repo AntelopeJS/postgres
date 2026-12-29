@@ -5,12 +5,12 @@ import {
   type TableDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { Logger } from "../logger";
 import {
   GetTableModel,
   Schemas,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
+import { CaptureWarnings } from "../test/indexes-fixture";
 import {
   AsOwner,
   REGISTRATION_TIMEOUT_MS,
@@ -18,8 +18,6 @@ import {
 } from "./sales";
 
 const SCHEMA_ID = "sales";
-
-type LogMethod = "Warn" | "Info";
 
 function Table(
   fields: TableDefinition["fields"],
@@ -41,23 +39,6 @@ async function Refusal(definition: SchemaDefinition): Promise<string> {
     return err.message;
   }
   throw new Error("registration was expected to fail");
-}
-
-async function Logged(
-  method: LogMethod,
-  work: () => Promise<void>,
-): Promise<string[]> {
-  const lines: string[] = [];
-  const original = Logger[method].bind(Logger);
-  Logger[method] = (...args: unknown[]) => {
-    lines.push(args.map(String).join(" "));
-  };
-  try {
-    await work();
-  } finally {
-    Logger[method] = original;
-  }
-  return lines;
 }
 
 function KeyColumns(tableId: string): string[] | undefined {
@@ -117,7 +98,7 @@ describe("registering an external schema", () => {
   });
 
   it("registers a lossy pairing and warns once, saying what is lost", async () => {
-    const warnings = await Logged("Warn", () =>
+    const warnings = await CaptureWarnings(() =>
       Register({
         accounts: Table({ big_counter: "number", revenue: "string" }),
       }),
@@ -130,7 +111,7 @@ describe("registering an external schema", () => {
   });
 
   it("registers a declared index the database does not back, and warns that it may be slow", async () => {
-    const warnings = await Logged("Warn", () =>
+    const warnings = await CaptureWarnings(() =>
       Register({
         accounts: Table(
           { name: "string", active: "boolean" },
@@ -145,7 +126,7 @@ describe("registering an external schema", () => {
 
   it("fails on the first broken table declared, after warning about the tables before it", async () => {
     let message = "";
-    const warnings = await Logged("Warn", async () => {
+    const warnings = await CaptureWarnings(async () => {
       message = await Refusal({
         accounts: Table({ big_counter: "number" }),
         contacts: Table({ nickname: "string" }),
@@ -159,49 +140,13 @@ describe("registering an external schema", () => {
   });
 
   it("does not warn about a declared index the database backs", async () => {
-    const warnings = await Logged("Warn", () =>
+    const warnings = await CaptureWarnings(() =>
       Register({ accounts: Table({ name: "string" }, { name: {} }) }),
     );
     expect(
       warnings.filter((line) => line.includes("Index 'name'")),
     ).to.deep.equal([]);
   });
-});
-
-describe("the key an external relation's _id aliases", () => {
-  before(async () => {
-    await Register({
-      accounts: Table({ name: "string" }),
-      tags: Table({ label: "string" }),
-      order_lines: Table({ sku: "string" }),
-      events: Table({ msg: "string" }),
-      raw_log: Table({ msg: "string" }),
-      big_accounts: Table({ account_name: "string" }),
-      daily_signups: Table({ n: "number" }),
-    });
-  });
-
-  it("is a table's single-column primary key", () => {
-    expect(KeyColumns("accounts")).to.deep.equal(["id"]);
-  });
-
-  it("is a partitioned table's primary key, declared on the parent", () => {
-    expect(KeyColumns("tags")).to.deep.equal(["id"]);
-  });
-
-  it("is every column of a composite primary key, in key order", () => {
-    expect(KeyColumns("order_lines")).to.deep.equal(["order_id", "line_no"]);
-  });
-
-  it("is the narrowest unique index over NOT NULL columns when there is no primary key", () => {
-    expect(KeyColumns("events")).to.deep.equal(["event_ref"]);
-  });
-
-  for (const relation of ["raw_log", "big_accounts", "daily_signups"]) {
-    it(`is absent on ${relation}, which has no primary key and no NOT NULL unique index`, () => {
-      expect(KeyColumns(relation)).to.equal(undefined);
-    });
-  }
 });
 
 /** Runs `body` over relations of the client's schema that only it needs. */

@@ -8,18 +8,15 @@ import {
 import { Query } from "../connection";
 import { EnsureTriggers } from "../implementations/database/migrate";
 import {
+  BlockedBuild,
   CaptureErrors,
   Catalog,
   DEFINITION,
   expectIndexesBuilt,
   FIELDS,
-  HoldWrites,
   Items,
   ReleaseWrites,
   Reset,
-  Sync,
-  UNINDEXED,
-  WaitUntil,
 } from "./indexes-fixture";
 import {
   WaitForIndexes,
@@ -51,16 +48,6 @@ function ManyTables(fields: readonly string[]): SchemaDefinition {
   );
 }
 
-/** Defines a schema whose index build waits for the answered client to let its writes go. */
-async function BlockedBuild(schemaId: string) {
-  await Reset(schemaId);
-  await Sync(schemaId, UNINDEXED);
-  const writes = await HoldWrites(schemaId);
-  new Schema(schemaId, DEFINITION);
-  await WaitUntil(async () => (await Catalog(schemaId)).length > 0);
-  return writes;
-}
-
 describe("a definition sent while its tables are being indexed", () => {
   it("adds a column to every table and keeps every index build", async function () {
     this.timeout(ROUNDS_TIMEOUT_MS);
@@ -83,7 +70,7 @@ describe("a definition sent while its tables are being indexed", () => {
 
   it("holds back no write to the table while it waits for the build", async () => {
     const schemaId = "build_deadlock_writes";
-    const writes = await BlockedBuild(schemaId);
+    const { writes } = await BlockedBuild(schemaId);
     new Schema(schemaId, RELABELLED);
     await delay(PROMPT_WRITE_MS / 2);
 
@@ -102,7 +89,7 @@ describe("a definition sent while its tables are being indexed", () => {
 
   it("installs the triggers of a change feed opened during the build", async () => {
     const schemaId = "build_deadlock_triggers";
-    const writes = await BlockedBuild(schemaId);
+    const { writes } = await BlockedBuild(schemaId);
     const errors = await CaptureErrors(async () => {
       const installed = EnsureTriggers(schemaId, "items");
       await delay(PROMPT_WRITE_MS / 2);

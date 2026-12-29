@@ -3,7 +3,7 @@ import { DatabaseError, type PoolClient } from "pg";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { AcquireClient, GetPool, Query, QueryRead } from "../connection";
-import { QuoteIdentifier } from "../implementations/database/sql";
+import { Reset } from "./indexes-fixture";
 import {
   QualifiedName,
   SchemaName,
@@ -46,9 +46,7 @@ function InSchema(name: string): string {
 }
 
 async function Seed(): Promise<void> {
-  await Query(
-    `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(SCHEMA_ID))} CASCADE`,
-  );
+  await Reset(SCHEMA_ID);
   schema = new Schema<Tables>(SCHEMA_ID, {
     logs: { fields: { value: "number" }, indexes: {} },
     writes: { fields: { value: "number" }, indexes: {} },

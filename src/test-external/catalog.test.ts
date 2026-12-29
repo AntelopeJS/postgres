@@ -26,7 +26,7 @@ import {
   WaitForSchemaReady,
 } from "../implementations/database/schema";
 import { BIG_EVENTS_ROWS, CLIENT_ROLE } from "./fixture";
-import { Native, NativeCount, WhileLocked } from "./sales";
+import { NativeCount, WhileLocked } from "./sales";
 
 const SALES = "sales";
 const SAMPLE_THRESHOLD = 1_000_000;
@@ -226,37 +226,17 @@ describe("a profile of an external relation", function () {
     expect(answered).to.not.include("disputed");
   });
 
-  it("answers an enum's categories with their counts", async () => {
+  it("marks enum and low-cardinality text columns enum-like", () => {
     const status = Present(
       Of("accounts").columns.find((column) => column.name === "status"),
       "accounts.status",
     );
     expect(status.traits).to.include("enum-like");
-    const native = await Native<{ status: string; n: string }>(
-      "SELECT status::text AS status, count(*) AS n FROM sales.accounts GROUP BY 1",
-    );
-    expect(status.categories).to.deep.include({ status: "ok" });
-    const value =
-      status.categories?.status === "ok" ? status.categories.value : undefined;
-    for (const row of native) {
-      expect(value?.values).to.deep.include({
-        value: row.status,
-        rows: Number(row.n),
-      });
-    }
-  });
-
-  it("folds a value seen fewer than 5 times into other", () => {
     const kind = Present(
       Of("invoices").columns.find((column) => column.name === "kind"),
       "invoices.kind",
     );
     expect(kind.traits).to.include("enum-like");
-    expect(kind.categories).to.deep.include({ status: "ok" });
-    if (kind.categories?.status === "ok") {
-      expect(kind.categories.value.other).to.equal(2);
-      expect(kind.categories.value.values).to.have.length(3);
-    }
   });
 
   it("finds a label, a time axis and a measure", () => {

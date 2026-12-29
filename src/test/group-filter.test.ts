@@ -1,11 +1,11 @@
 import { expect } from "chai";
 import type { Query, Stream } from "@antelopejs/interface-database";
-import {
+import type {
   Schema,
-  type SchemaDefinition,
+  SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { WaitForIndexes } from "../implementations/database/schema";
+import { DefineSchema } from "./indexes-fixture";
 
 interface Visit {
   _id: string;
@@ -233,9 +233,7 @@ function SortedList(answer: Answer): Answer {
 
 describe("a filter on the rows of a group", () => {
   before(async () => {
-    schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
-    await WaitForIndexes(SCHEMA_ID);
-    await schema.createInstance(INSTANCE).run();
+    schema = await DefineSchema<Tables>(SCHEMA_ID, DEFINITION, [INSTANCE]);
     await Visits().insert(VISITS).run();
   });
 

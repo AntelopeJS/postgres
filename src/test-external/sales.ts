@@ -6,7 +6,7 @@ import {
 import assert from "node:assert";
 import { Client, type QueryResultRow } from "pg";
 
-import { Query } from "../connection";
+import { AcquireClient, Query } from "../connection";
 import { WaitForSchemaReady } from "../implementations/database/schema";
 
 const SALES = "sales";
@@ -164,6 +164,16 @@ export async function RegisterSales(): Promise<Schema<SalesTables>> {
   return schema;
 }
 
+/** Registers the fixture in a `before` hook with its timeout and passes the schema to `assign`. */
+export function RegisterSalesBefore(
+  assign: (schema: Schema<SalesTables>) => void,
+): void {
+  before(async function () {
+    this.timeout(REGISTRATION_TIMEOUT_MS);
+    assign(await RegisterSales());
+  });
+}
+
 /**
  * Settles once every registration {@link RegisterSales} started has settled, including one a timed
  * out hook left running, which a schema's readiness gate no longer answers for once a later
@@ -228,4 +238,51 @@ export async function NativeCount(
 ): Promise<number> {
   const rows = await Native<{ count: string }>(sql, params);
   return Number(rows[0].count);
+}
+
+/** Empties every writable table of the fixture, children before parents. */
+export async function ResetWritables(): Promise<void> {
+  await Native("DELETE FROM sales.w_items");
+  await Native("DELETE FROM sales.w_accounts");
+  await Native("DELETE FROM sales.w_serial");
+  await Native("DELETE FROM sales.w_lines");
+  await Native("DELETE FROM sales.w_events");
+  await Native("DELETE FROM sales.w_big");
+}
+
+/** Runs `work` and answers the error it threw, failing when it did not throw. */
+export async function Refused<T>(work: () => PromiseLike<T>): Promise<Error> {
+  try {
+    await work();
+  } catch (err) {
+    if (err instanceof Error) {
+      return err;
+    }
+    throw err;
+  }
+  throw new Error("the call was expected to be refused");
+}
+
+/** The message of the error `work` threw, failing when it did not throw. */
+export async function Refusal<T>(work: () => PromiseLike<T>): Promise<string> {
+  return (await Refused(work)).message;
+}
+
+/**
+ * The plan the database chooses for `sql` with sequential scans priced out, so the answer says
+ * whether an index *can* serve it rather than whether the statistics of the day prefer it.
+ */
+export async function PlanOf(sql: string, params: unknown[]): Promise<string> {
+  const client = await AcquireClient();
+  try {
+    await client.query("SET enable_seqscan = off");
+    const plan = await client.query<{ "QUERY PLAN": string }>(
+      `EXPLAIN ${sql}`,
+      params,
+    );
+    return plan.rows.map((row) => String(row["QUERY PLAN"])).join("\n");
+  } finally {
+    await client.query("RESET enable_seqscan");
+    client.release();
+  }
 }

@@ -5,9 +5,9 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
+import { Reset } from "./indexes-fixture";
 import { PlanCost } from "./plan-cost";
 import { Query } from "../connection";
-import { QuoteIdentifier } from "../implementations/database/sql";
 import {
   QualifiedName,
   SchemaName,
@@ -114,9 +114,7 @@ async function Converge(definition: SchemaDefinition): Promise<void> {
  * in the column alone, as rows that version 0.4.15 updated are.
  */
 async function SeedTables(): Promise<void> {
-  await Query(
-    `DROP SCHEMA IF EXISTS ${QuoteIdentifier(SchemaName(SCHEMA_ID))} CASCADE`,
-  );
+  await Reset(SCHEMA_ID);
   await Converge(BEFORE_RANK);
   await schema.createInstance(INSTANCE).run();
   await schema.createInstance(LARGE).run();
