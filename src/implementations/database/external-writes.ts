@@ -420,8 +420,8 @@ function InsertedColumns(
 
 /**
  * The conflict clause of an upsert, on the relation's own key: `update` assigns what the payload
- * names and sets to NULL what it sets to `undefined`, `replace` also clears every other writable declared field. Neither touches the key or a
- * column only the database writes.
+ * names and sets to NULL what it sets to `undefined`, `replace` also clears every other writable
+ * declared field. Neither touches the key or a column only the database writes.
  */
 function ConflictClause(
   target: WriteTarget,

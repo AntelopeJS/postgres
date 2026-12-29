@@ -242,8 +242,8 @@ function GroupStatement(plan: InsertPlan, rows: InsertRow[]): string {
 
 /**
  * The rows of a batch, split into the groups that can share one column list without lying.
- * Only `conflict: "update"` groups, so each `DO UPDATE` names the columns its own rows wrote, and
- * clears what they set to `undefined`, and drops the same names from the overflow document.
+ * Only `conflict: "update"` groups, so each `DO UPDATE` names the columns its own rows wrote or set
+ * to `undefined`, and drops the same names from the overflow document.
  */
 function RowGroups(plan: InsertPlan, rows: InsertRow[]): InsertRow[][] {
   if (!plan.mode || plan.mode.everyColumn) {
