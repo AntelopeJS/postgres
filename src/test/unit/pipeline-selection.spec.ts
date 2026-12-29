@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
 
 import { Render } from "../../implementations/database/render";
+import { AsNumber } from "./spec-fixture";
 import {
   Apply,
   ApplyRaw,
@@ -26,16 +27,6 @@ const OVERFLOW_KEY = `(("t0"."_extra" -> 'nickname') IN (to_jsonb(($1::text))))`
 const NO_MATCH = "(FALSE)";
 const LOW_BOUND = '("t0"."age" >= ($1::double precision))';
 const HIGH_BOUND = '("t0"."age" < ($2::double precision))';
-const NUMERIC_TEXT_PATTERN = `'^\\s*[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*$'`;
-
-/** The guarded reading a text key gets against a `number` column, which a cast would refuse. */
-function AsNumber(param: string): string {
-  return (
-    `((CASE WHEN (${param}::text) ~ ${NUMERIC_TEXT_PATTERN}` +
-    ` AND pg_input_is_valid((${param}::text), 'double precision')` +
-    ` THEN (${param}::text) END)::double precision)`
-  );
-}
 
 const NUMERIC_TEXT_KEY = `("t0"."age" IN (${AsNumber("$1")}))`;
 const LOW_TEXT_BOUND = `("t0"."age" >= ${AsNumber("$1")})`;

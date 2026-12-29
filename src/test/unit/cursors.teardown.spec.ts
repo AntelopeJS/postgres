@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { Rejection } from "./spec-fixture";
 import { SettleBeforeDisconnect } from "../../connection";
 import {
   CloseAllCursors,
@@ -22,6 +23,7 @@ import {
   NEXT_TURN_MS,
   NextReqId,
   NOT_OBSERVED,
+  ONE_FETCH,
   PARAM_MARKER,
   PARAMS,
   PROBING,
@@ -30,7 +32,7 @@ import {
   REAPER_PROBE_MS,
   REAPING,
   Recorder,
-  Rejection,
+  type Recording,
   RELEASE,
   Requesting,
   ROLLBACK,
@@ -41,6 +43,20 @@ import {
   TimerRecorder,
   WhenHeld,
 } from "./cursors-fixture";
+
+async function SweepWaitsOn(log: Recording): Promise<void> {
+  const resume = await WhenHeld(log);
+  let isSwept = false;
+  const sweeping = CloseAllCursors().then(() => {
+    isSwept = true;
+  });
+  await Settle();
+  expect(isSwept).to.equal(false);
+  expect(log.releases).to.equal(0);
+  resume();
+  await sweeping;
+  expect(log.releases).to.equal(1);
+}
 
 describe("the cursor registry", () => {
   GuardTheRegistry();
@@ -215,13 +231,7 @@ describe("the cursor registry", () => {
     const open = Requesting(log, [Rows(1, 2, 3), Rows(4)]);
     expect(await Read(reqId, open, REAPING)).to.deep.equal([1, 2, 3]);
     await Delay(REAP_WINDOW_MS);
-    expect(log.statements).to.deep.equal([
-      BEGIN,
-      DECLARE,
-      FETCH,
-      CLOSE_AND_ROLLBACK,
-      RELEASE,
-    ]);
+    expect(log.statements).to.deep.equal(ONE_FETCH);
     expect(log.releases).to.equal(1);
     expect(CountOpenCursors()).to.equal(baseline);
   });
@@ -333,17 +343,7 @@ describe("the cursor registry", () => {
     log.holdsStatement = CLOSE_AND_ROLLBACK;
     expect(await Read(reqId, open)).to.deep.equal([1]);
     const ending = Read(reqId, open);
-    const resume = await WhenHeld(log);
-    let isSwept = false;
-    const sweeping = CloseAllCursors().then(() => {
-      isSwept = true;
-    });
-    await Settle();
-    expect(isSwept).to.equal(false);
-    expect(log.releases).to.equal(0);
-    resume();
-    await sweeping;
-    expect(log.releases).to.equal(1);
+    await SweepWaitsOn(log);
     expect(await ending).to.deep.equal([]);
   });
 
@@ -354,17 +354,8 @@ describe("the cursor registry", () => {
     expect(await Read(reqId, open)).to.deep.equal([1, 2, 3]);
     log.holdsStatement = CLOSE_AND_ROLLBACK;
     const closing = CloseOneCursor(reqId);
-    const resume = await WhenHeld(log);
-    let isSwept = false;
-    const sweeping = CloseAllCursors().then(() => {
-      isSwept = true;
-    });
-    await Settle();
-    expect(isSwept).to.equal(false);
-    expect(log.releases).to.equal(0);
-    resume();
-    await Promise.all([closing, sweeping]);
-    expect(log.releases).to.equal(1);
+    await SweepWaitsOn(log);
+    await closing;
   });
 });
 
@@ -377,17 +368,7 @@ describe("the cursor registry", () => {
     const open = Requesting(log, [Rows(1, 2, 3), Rows(4)]);
     log.holdsStatement = CLOSE_AND_ROLLBACK;
     expect(await Read(reqId, open, REAPING)).to.deep.equal([1, 2, 3]);
-    const resume = await WhenHeld(log);
-    let isSwept = false;
-    const sweeping = CloseAllCursors().then(() => {
-      isSwept = true;
-    });
-    await Settle();
-    expect(isSwept).to.equal(false);
-    expect(log.releases).to.equal(0);
-    resume();
-    await sweeping;
-    expect(log.releases).to.equal(1);
+    await SweepWaitsOn(log);
   });
 
   it("hands every client back before the pool is ended", async () => {
@@ -486,13 +467,7 @@ describe("the cursor registry", () => {
     expect(sentBeforeBegin).to.deep.equal([BEGIN, DECLARE, FETCH]);
     expect(pipelinedBeforeBegin).to.deep.equal([true, true, true]);
     await CloseOneCursor(reqId);
-    expect(log.statements).to.deep.equal([
-      BEGIN,
-      DECLARE,
-      FETCH,
-      CLOSE_AND_ROLLBACK,
-      RELEASE,
-    ]);
+    expect(log.statements).to.deep.equal(ONE_FETCH);
     expect(log.pipelined).to.deep.equal([true, true, true, false, false]);
   });
 });

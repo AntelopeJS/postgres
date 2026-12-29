@@ -4,18 +4,12 @@ import { WithOptions } from "./spec-fixture";
 import { VALIDATED, type ValidatedOption } from "./config-fixture";
 import { GetOptions, type Options, SetOptions } from "../../config";
 
-const DEFAULT_CURSOR_BATCH_SIZE = 1000;
-const DEFAULT_CURSOR_IDLE_TIMEOUT_MS = 60_000;
-const DEFAULT_CHANGE_RETENTION_MS = 300_000;
-const DEFAULT_CHANGE_BATCH_SIZE = 256;
-const DEFAULT_CHANGE_POLL_INTERVAL_MS = 5_000;
-
 const DEFAULTS: Record<ValidatedOption, number> = {
-  cursorBatchSize: DEFAULT_CURSOR_BATCH_SIZE,
-  cursorIdleTimeoutMs: DEFAULT_CURSOR_IDLE_TIMEOUT_MS,
-  changeRetentionMs: DEFAULT_CHANGE_RETENTION_MS,
-  changeBatchSize: DEFAULT_CHANGE_BATCH_SIZE,
-  changePollIntervalMs: DEFAULT_CHANGE_POLL_INTERVAL_MS,
+  cursorBatchSize: 1000,
+  cursorIdleTimeoutMs: 60_000,
+  changeRetentionMs: 300_000,
+  changeBatchSize: 256,
+  changePollIntervalMs: 5_000,
 };
 
 const EXTERNAL_REFUSED: readonly Options[] = [

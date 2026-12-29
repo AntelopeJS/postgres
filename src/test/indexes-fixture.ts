@@ -1,7 +1,10 @@
 import { expect } from "chai";
 import type { PoolClient } from "pg";
 import { setTimeout as delay } from "node:timers/promises";
-import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
+import {
+  Schema,
+  type SchemaDefinition,
+} from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../logger";
 import { AcquireClient, Query } from "../connection";
@@ -99,6 +102,30 @@ export async function HoldWrites(schemaId: string): Promise<PoolClient> {
 export async function ReleaseWrites(client: PoolClient): Promise<void> {
   await client.query("COMMIT");
   client.release();
+}
+
+/** Defines a schema whose index build waits for the answered client to let its writes go. */
+export async function BlockedBuild<T = object>(
+  schemaId: string,
+  definition: SchemaDefinition = DEFINITION,
+): Promise<{ schema: Schema<T>; writes: PoolClient }> {
+  await Reset(schemaId);
+  await Sync(schemaId, UNINDEXED);
+  const writes = await HoldWrites(schemaId);
+  const schema = new Schema<T>(schemaId, definition);
+  await WaitUntil(async () => (await Catalog(schemaId)).length > 0);
+  return { schema, writes };
+}
+
+/** Asserts that the schema's catalog holds exactly the expected valid indexes. */
+export async function expectIndexesBuilt(
+  schemaId: string,
+  names: readonly string[] = DECLARED_INDEXES,
+): Promise<CatalogIndex[]> {
+  const indexes = await Catalog(schemaId);
+  expect(indexes.map((index) => index.name)).to.deep.equal(names);
+  expect(indexes.every((index) => index.valid)).to.equal(true);
+  return indexes;
 }
 
 async function CaptureLogs(

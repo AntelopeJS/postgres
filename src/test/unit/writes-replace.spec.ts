@@ -9,43 +9,20 @@ import {
   NotesRoot,
   Root,
   CallerRoot,
-  SELECTED_ROW_CONDITIONS,
   WrittenSql as Sql,
-  TABLE,
-  UnchangedRows,
   Write,
   type WriteDocument,
   type Written,
 } from "./pipeline-fixture";
+import { KEY, NICKNAME, Updates } from "./writes-update-fixture";
 
-const UPDATE = `UPDATE ${TABLE} AS "t0" SET`;
 const EMPTY_EXTRA = `"_extra" = '{}'::jsonb`;
 
 /** Every declared column of the people table, stated the way a silent payload states it. */
 const SILENT_COLUMNS =
   '"name" = NULL, "age" = NULL, "isActive" = NULL, "joined" = NULL, "meta" = NULL';
 
-const KEY = "k";
 const NAME = "a";
-const NICKNAME = "z";
-
-/**
- * The whole statement a `replace` compiles to, given its `SET` list.
- *
- * The key a payload asserts is a parameter for the reason `update`'s is: the conjunct that keeps
- * unchanged rows out of the count is spelled after it.
- */
-function Replaces(
-  assignments: string,
-  selected = SELECTED_ROW_CONDITIONS,
-  asserted?: string,
-): string {
-  const narrowed = asserted ? ` AND ${asserted}` : "";
-  return (
-    `${UPDATE} ${assignments} WHERE ${selected}` +
-    `${narrowed} AND ${UnchangedRows(assignments)}`
-  );
-}
 
 function Replace(document: WriteDocument): Written {
   return Write(CallerRoot().get(KEY).replace(document));
@@ -54,7 +31,7 @@ function Replace(document: WriteDocument): Written {
 describe("the replace statement", () => {
   it("names every declared column, and nulls the ones the payload was silent about", () => {
     expect(Sql(Replace({ name: NAME }))).to.equal(
-      Replaces(
+      Updates(
         '"name" = ($3::text), "age" = NULL, "isActive" = NULL,' +
           ` "joined" = NULL, "meta" = NULL, ${EMPTY_EXTRA}`,
       ),
@@ -64,7 +41,7 @@ describe("the replace statement", () => {
   it("assigns the overflow document rather than merging into the row's own", () => {
     const written = Replace({ nickname: NICKNAME });
     expect(Sql(written)).to.equal(
-      Replaces(
+      Updates(
         `${SILENT_COLUMNS}, "_extra" =` +
           " jsonb_build_object('nickname', to_jsonb(($3::text)))",
       ),
@@ -73,7 +50,7 @@ describe("the replace statement", () => {
 
   it("empties the row for a payload with nothing in it rather than refusing one", () => {
     expect(Sql(Replace({}))).to.equal(
-      Replaces(`${SILENT_COLUMNS}, ${EMPTY_EXTRA}`),
+      Updates(`${SILENT_COLUMNS}, ${EMPTY_EXTRA}`),
     );
   });
 
@@ -96,9 +73,10 @@ describe("the replace statement", () => {
   it("replaces every row the pipeline selected rather than only the first", () => {
     const written = Write(Root().replace({ name: NAME }));
     expect(Sql(written)).to.equal(
-      Replaces(
+      Updates(
         `"name" = ($2::text), "age" = NULL, "isActive" = NULL,` +
           ` "joined" = NULL, "meta" = NULL, ${EMPTY_EXTRA}`,
+        undefined,
         EVERY_ROW_CONDITIONS,
       ),
     );
@@ -113,10 +91,9 @@ describe("the replace statement's asserted identity", () => {
   it("narrows the target to the row the payload's key names, assigning nothing", () => {
     const written = Replace({ _id: KEY, name: NAME });
     expect(Sql(written)).to.equal(
-      Replaces(
+      Updates(
         `"name" = ($4::text), "age" = NULL, "isActive" = NULL,` +
           ` "joined" = NULL, "meta" = NULL, ${EMPTY_EXTRA}`,
-        SELECTED_ROW_CONDITIONS,
         AssertedIdentity("$3"),
       ),
     );
@@ -124,11 +101,7 @@ describe("the replace statement's asserted identity", () => {
 
   it("empties the row for a payload that names only the key, rather than writing _id as a field to write", () => {
     expect(Sql(Replace({ _id: KEY }))).to.equal(
-      Replaces(
-        `${SILENT_COLUMNS}, ${EMPTY_EXTRA}`,
-        SELECTED_ROW_CONDITIONS,
-        AssertedIdentity("$3"),
-      ),
+      Updates(`${SILENT_COLUMNS}, ${EMPTY_EXTRA}`, AssertedIdentity("$3")),
     );
   });
 

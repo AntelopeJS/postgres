@@ -10,8 +10,8 @@ import { EnsureTriggers } from "../implementations/database/migrate";
 import {
   CaptureErrors,
   Catalog,
-  DECLARED_INDEXES,
   DEFINITION,
+  expectIndexesBuilt,
   FIELDS,
   HoldWrites,
   Items,
@@ -97,9 +97,7 @@ describe("a definition sent while its tables are being indexed", () => {
     await WaitForIndexes(schemaId);
 
     expect(first).to.equal("written");
-    const indexes = await Catalog(schemaId);
-    expect(indexes.map((index) => index.name)).to.deep.equal(DECLARED_INDEXES);
-    expect(indexes.every((index) => index.valid)).to.equal(true);
+    await expectIndexesBuilt(schemaId);
   });
 
   it("installs the triggers of a change feed opened during the build", async () => {
@@ -113,7 +111,6 @@ describe("a definition sent while its tables are being indexed", () => {
       await WaitForIndexes(schemaId);
     });
     expect(errors).to.deep.equal([]);
-    const indexes = await Catalog(schemaId);
-    expect(indexes.every((index) => index.valid)).to.equal(true);
+    await expectIndexesBuilt(schemaId);
   });
 });

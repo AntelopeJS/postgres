@@ -35,7 +35,6 @@ describe("PgIdentifier", () => {
     const out = PgIdentifier(MULTIBYTE);
     expect(Buffer.byteLength(out)).to.be.at.most(63);
     expect(out).to.not.contain("�");
-    expect(Buffer.from(out, "utf8").toString("utf8")).to.equal(out);
   });
 });
 

@@ -254,12 +254,8 @@ const MERGED_VOCABULARIES: readonly MergedVocabulary[] = [
  * them reaches the merger first, so the adversarial order can only be forced from outside;
  * `delete require.cache` would instead leave duplicate module instances behind for later specs.
  *
- * The failure it proves absent was measured rather than reasoned about: `union` compiled through
- * `ApplyStages` until the fold moved onto the shared context, and an eager merge under this order
- * read the half-written family as `undefined` and dispatched 11 of the 16 stages it then had, with
- * no error and no failing type. The pipeline now reaches a nested root through `context.relation`
- * and the writes reach sideways into `writes-shared.ts`, so neither map has a cycle left to expose
- * — and reintroducing one is exactly what these cases are here to notice.
+ * A cycle back to a merger leaves the family half-written with no error and no failing type, so
+ * reintroducing one is what these cases are here to notice.
  *
  * The names are filtered by what they dispatch to rather than read off the keys, because the two
  * failures differ: a spread of a half-written family drops its keys entirely, while a named member

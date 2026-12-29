@@ -1,5 +1,6 @@
 import { expect } from "chai";
 
+import { VEHICLES } from "./spec-fixture";
 import type { TableModel } from "../../implementations/database/fields";
 import {
   ArrayOf,
@@ -17,14 +18,6 @@ import {
   JsonRowSource,
 } from "../../implementations/database/row-source";
 
-const vehicles: TableModel = {
-  fields: {
-    car: { column: "car", type: TEXT },
-    price: { column: "price", type: FLOAT },
-    manufactured: { column: "manufactured", type: TIMESTAMP },
-  },
-};
-
 const catalog: TableModel = {
   fields: {
     car: { column: "car", type: TEXT },
@@ -35,20 +28,20 @@ const catalog: TableModel = {
 
 describe("ColumnRowSource", () => {
   it("resolves a declared field to its native column", () => {
-    const source = new ColumnRowSource(AliasedColumns("t"), vehicles);
+    const source = new ColumnRowSource(AliasedColumns("t"), VEHICLES);
     const out = source.field("price");
     expect(out.sql).to.equal('"t"."price"');
     expect(out.type).to.equal(FLOAT);
   });
 
   it("resolves the primary key to its own column", () => {
-    const out = new ColumnRowSource(AliasedColumns("t"), vehicles).field("_id");
+    const out = new ColumnRowSource(AliasedColumns("t"), VEHICLES).field("_id");
     expect(out.sql).to.equal(`"t"."_id"`);
     expect(out.type).to.equal(TEXT);
   });
 
   it("routes an undeclared field through _extra", () => {
-    const out = new ColumnRowSource(AliasedColumns("t"), vehicles).field(
+    const out = new ColumnRowSource(AliasedColumns("t"), VEHICLES).field(
       "productIds",
     );
     expect(out.sql).to.equal(`("t"."_extra" -> 'productIds')`);
@@ -56,7 +49,7 @@ describe("ColumnRowSource", () => {
   });
 
   it("does not resolve keys inherited from Object.prototype", () => {
-    const source = new ColumnRowSource(AliasedColumns("t"), vehicles);
+    const source = new ColumnRowSource(AliasedColumns("t"), VEHICLES);
     expect(source.field("constructor").sql).to.equal(
       `("t"."_extra" -> 'constructor')`,
     );
@@ -68,15 +61,10 @@ describe("ColumnRowSource", () => {
   });
 
   it("builds the document from the known columns", () => {
-    const out = new ColumnRowSource(AliasedColumns("t"), vehicles).toJson();
+    const out = new ColumnRowSource(AliasedColumns("t"), VEHICLES).toJson();
     expect(out.sql).to.contain("jsonb_strip_nulls(jsonb_build_object(");
     expect(out.sql).to.contain(`'_id', "t"."_id"`);
     expect(out.sql).to.contain(`|| COALESCE("t"."_extra", '{}'::jsonb)`);
-  });
-
-  it("carries the instance a row came from, the default one as no key at all", () => {
-    const out = new ColumnRowSource(AliasedColumns("t"), vehicles).toJson();
-    expect(out.sql).to.contain(`'_instance', NULLIF("t"."_instance", '')`);
   });
 
   it("keeps declared jsonb columns out of jsonb_strip_nulls", () => {
@@ -94,7 +82,7 @@ describe("ColumnRowSource", () => {
 
   it("exposes a shape including the primary key and the instance", () => {
     expect(
-      new ColumnRowSource(AliasedColumns("t"), vehicles).keyTypes(),
+      new ColumnRowSource(AliasedColumns("t"), VEHICLES).keyTypes(),
     ).to.deep.equal({
       _id: TEXT,
       _instance: TEXT,

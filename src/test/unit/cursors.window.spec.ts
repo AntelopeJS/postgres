@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { Rejection } from "./spec-fixture";
 import {
   CloseOneCursor,
   CountOpenCursors,
@@ -19,7 +20,6 @@ import {
   REAP_WINDOW_MS,
   REAPING,
   Recorder,
-  Rejection,
   Reopening,
   Requesting,
   Rows,

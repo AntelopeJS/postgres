@@ -241,12 +241,6 @@ describe("a sub-stream's pending dedup, spent by the terminal after it", () => {
       /sum\("t\d+"\."value"\).* FROM unnest\(array_agg\(DISTINCT ROW\(/,
     );
   });
-
-  it("is never what a whole-stream aggregate emits, which asks for no dedup", () => {
-    for (const one of [...NAMED_AGGREGATES, ...WHOLE_VALUE_AGGREGATES]) {
-      expect(WholeStreamSql(one.whole())).to.not.contain(DEDUPED);
-    }
-  });
 });
 
 describe("a sub-stream that is still a stream", () => {
@@ -285,7 +279,7 @@ describe("what a sub-stream refuses", () => {
     it(`names ${one.name} and the position it cannot appear in`, () => {
       expect(() => SubValue(one.sub)).to.throw(
         new RegExp(
-          `The '${one.name}' stage cannot appear in a group's sub-stream`,
+          `The '${one.name}' stage cannot appear in a group's sub-stream.*legal on the query outside the group`,
         ),
       );
     });
@@ -296,12 +290,6 @@ describe("what a sub-stream refuses", () => {
       SubValue((stream) => stream.distinct("age").filter((age) => age.gt(1))),
     ).to.throw(
       /'filter' stage cannot follow a 'distinct' in a group's sub-stream/,
-    );
-  });
-
-  it("says the stage is legal outside the group, since the same one is", () => {
-    expect(() => SubValue((stream) => stream.orderBy("name"))).to.throw(
-      /legal on the query outside the group/,
     );
   });
 

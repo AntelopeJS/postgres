@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
+import { Rejection } from "./spec-fixture";
 import {
   GetSchema,
   GetTableNames,
@@ -14,18 +15,6 @@ const INHERITED = "constructor";
 const BAD_SCHEMA: SchemaDefinition = {
   orders: { fields: { ref: "uuid" }, indexes: {} },
 };
-
-async function Rejection(promise: Promise<unknown>): Promise<Error> {
-  try {
-    await promise;
-  } catch (err) {
-    if (!(err instanceof Error)) {
-      throw err;
-    }
-    return err;
-  }
-  throw new Error("expected the promise to reject");
-}
 
 describe("Schemas.register", () => {
   afterEach(() => {

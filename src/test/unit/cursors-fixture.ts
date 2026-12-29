@@ -11,12 +11,12 @@ import {
   ReadCursorBatch,
 } from "../../implementations/database/cursors";
 
-export const CURSOR = '"antelopejs_cursor"';
-export const SQL = 'SELECT "n" FROM "t" WHERE "n" > ($1::int)';
+const CURSOR = '"antelopejs_cursor"';
+const SQL = 'SELECT "n" FROM "t" WHERE "n" > ($1::int)';
 export const PARAMS: unknown[] = [7];
 
-export const BATCH_SIZE = 3;
-export const IDLE_TIMEOUT_MS = 30_000;
+const BATCH_SIZE = 3;
+const IDLE_TIMEOUT_MS = 30_000;
 export const REAPED_AFTER_MS = 1;
 export const REAP_WINDOW_MS = 40;
 
@@ -36,11 +36,21 @@ export const DESTROY = "DESTROY";
 export const CLOSE_AND_ROLLBACK = `CLOSE ${CURSOR}; ROLLBACK`;
 export const DECLARE = `DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${SQL}`;
 export const FETCH = `FETCH FORWARD ${BATCH_SIZE} FROM ${CURSOR}`;
-export const FETCH_PREFIX = "FETCH FORWARD";
+const FETCH_PREFIX = "FETCH FORWARD";
+
+export const ONE_FETCH = [BEGIN, DECLARE, FETCH, CLOSE_AND_ROLLBACK, RELEASE];
+export const TWO_FETCHES = [
+  BEGIN,
+  DECLARE,
+  FETCH,
+  FETCH,
+  CLOSE_AND_ROLLBACK,
+  RELEASE,
+];
 
 export const PARAM_MARKER = /\$\d/;
 
-export const OPTIONS: Options = {
+const OPTIONS: Options = {
   cursorBatchSize: BATCH_SIZE,
   cursorIdleTimeoutMs: IDLE_TIMEOUT_MS,
 };
@@ -55,18 +65,16 @@ export const PROBING: Options = {
   cursorIdleTimeoutMs: REAPER_PROBE_MS,
 };
 
-export const NO_VALUES: unknown[] = [];
+const NO_VALUES: unknown[] = [];
 export const STUB_FAILURE = "the stub client refused this statement";
-export const NEVER_ENDED = "the cursor never answered an empty batch";
-export const NEVER_REJECTED = "the read was expected to reject";
+const NEVER_ENDED = "the cursor never answered an empty batch";
 export const NEVER_ARRIVED = "no read arrived while the sweep was running";
-export const NEVER_HELD =
-  "the stub never reached the statement it was told to hold";
-export const DOUBLE_RELEASE = "this client was already handed back to the pool";
-export const DRAIN_LIMIT = 50;
+const NEVER_HELD = "the stub never reached the statement it was told to hold";
+const DOUBLE_RELEASE = "this client was already handed back to the pool";
+const DRAIN_LIMIT = 50;
 
 /** How many event-loop turns a spec gives a promise that must *not* settle before it concludes it will not. */
-export const SETTLE_TURNS = 8;
+const SETTLE_TURNS = 8;
 
 /** A recorded moment that never happened; the specs assert the real value replaced it. */
 export const NOT_OBSERVED = -1;
@@ -81,7 +89,7 @@ export const NEXT_TURN_MS = 0;
 export const IDLE_TIMEOUT_OPTION = "cursorIdleTimeoutMs";
 
 /** The module forgets an ending once this many others have been recorded after it. */
-export const REMEMBERED_ENDINGS = 1024;
+const REMEMBERED_ENDINGS = 1024;
 
 /**
  * The interface's `nextReqId` is a process-global counter that starts at 0 and shares this process
@@ -130,7 +138,7 @@ export function Recorder(): Recording {
  *
  * `pipelined` records whether the client was pipelining at each entry of the log.
  */
-export function StubClient(
+function StubClient(
   log: Recording,
   batches: ResultRow[][],
   failing?: string,
@@ -178,15 +186,11 @@ export function StubClient(
   return client;
 }
 
-export function Decode(rows: ResultRow[]): unknown[] {
+function Decode(rows: ResultRow[]): unknown[] {
   return rows.map((row) => row.n);
 }
 
-export function Requesting(
-  log: Recording,
-  batches: ResultRow[][],
-  failing?: string,
-): CursorOpener {
+function OpenerFor(log: Recording, client: () => CursorClient): CursorOpener {
   return () =>
     Promise.resolve({
       sql: SQL,
@@ -194,9 +198,17 @@ export function Requesting(
       decode: Decode,
       acquire: () => {
         log.acquires += 1;
-        return Promise.resolve(StubClient(log, batches, failing));
+        return Promise.resolve(client());
       },
     });
+}
+
+export function Requesting(
+  log: Recording,
+  batches: ResultRow[][],
+  failing?: string,
+): CursorOpener {
+  return OpenerFor(log, () => StubClient(log, batches, failing));
 }
 
 export function Rows(...values: number[]): ResultRow[] {
@@ -211,20 +223,11 @@ export function Rows(...values: number[]): ResultRow[] {
  * makes a re-open visible as row 1 served a second time.
  */
 export function Reopening(log: Recording, ...values: number[]): CursorOpener {
-  return () =>
-    Promise.resolve({
-      sql: SQL,
-      params: PARAMS,
-      decode: Decode,
-      acquire: () => {
-        log.acquires += 1;
-        return Promise.resolve(StubClient(log, [Rows(...values)]));
-      },
-    });
+  return OpenerFor(log, () => StubClient(log, [Rows(...values)]));
 }
 
-export let lastReqId = FIRST_SPEC_REQ_ID + 1;
-export let claimed: number[] = [];
+let lastReqId = FIRST_SPEC_REQ_ID + 1;
+let claimed: number[] = [];
 
 export function NextReqId(): number {
   lastReqId -= 1;
@@ -255,18 +258,6 @@ export async function Drain(
     batches.push(batch);
   }
   throw new Error(NEVER_ENDED);
-}
-
-export async function Rejection(read: Promise<unknown>): Promise<Error> {
-  try {
-    await read;
-  } catch (err) {
-    if (err instanceof Error) {
-      return err;
-    }
-    throw err;
-  }
-  throw new Error(NEVER_REJECTED);
 }
 
 export function Delay(ms: number): Promise<void> {
@@ -314,7 +305,7 @@ export async function OverflowEndings(): Promise<void> {
   await Promise.all(reads);
 }
 
-export interface TimerLog {
+interface TimerLog {
   armed: NodeJS.Timeout[];
   handlers: (() => void)[];
   cleared: NodeJS.Timeout[];

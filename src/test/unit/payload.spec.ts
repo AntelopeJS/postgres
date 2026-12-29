@@ -11,6 +11,8 @@ import { IsDocument } from "../../implementations/database/guards";
 import { DecodingContext } from "../../implementations/database/context";
 import { CompileExpression } from "../../implementations/database/expression";
 import {
+  AsNumber,
+  NUMERIC_TEXT_PATTERN,
   type ParamLedger,
   ParamLedgerOf,
   RefusingCompilers,
@@ -43,17 +45,6 @@ const vehicles: TableModel = {
 
 const INSERTED: PayloadOptions = { id: ID_AS_KEY };
 const TARGETED: PayloadOptions = { id: ID_AS_ASSERTION };
-
-const NUMERIC_TEXT_PATTERN = `'^\\s*[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*$'`;
-
-/** The guarded reading a text value gets against a `number` column, which a cast would refuse. */
-function AsNumber(param: string): string {
-  return (
-    `((CASE WHEN (${param}::text) ~ ${NUMERIC_TEXT_PATTERN}` +
-    ` AND pg_input_is_valid((${param}::text), 'double precision')` +
-    ` THEN (${param}::text) END)::double precision)`
-  );
-}
 
 function NewContext(): DecodingContext {
   return new DecodingContext({

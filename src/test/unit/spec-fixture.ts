@@ -1,10 +1,43 @@
 import type { Compilers } from "../../implementations/database/context";
+import type { TableModel } from "../../implementations/database/fields";
+import { FLOAT, TEXT, TIMESTAMP } from "../../implementations/database/types";
 import {
   ClearOptions,
   GetOptions,
   type Options,
   SetOptions,
 } from "../../config";
+
+export const VEHICLES: TableModel = {
+  fields: {
+    car: { column: "car", type: TEXT },
+    price: { column: "price", type: FLOAT },
+    manufactured: { column: "manufactured", type: TIMESTAMP },
+  },
+};
+
+export const NUMERIC_TEXT_PATTERN = `'^\\s*[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?\\s*$'`;
+
+/** The guarded reading a text value gets against a `number` column, which a cast would refuse. */
+export function AsNumber(param: string): string {
+  return (
+    `((CASE WHEN (${param}::text) ~ ${NUMERIC_TEXT_PATTERN}` +
+    ` AND pg_input_is_valid((${param}::text), 'double precision')` +
+    ` THEN (${param}::text) END)::double precision)`
+  );
+}
+
+export async function Rejection(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (err) {
+    if (err instanceof Error) {
+      return err;
+    }
+    throw err;
+  }
+  throw new Error("the promise was expected to reject");
+}
 
 function Refusing(kind: string): () => never {
   return () => {

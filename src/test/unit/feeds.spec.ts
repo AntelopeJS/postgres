@@ -1,5 +1,4 @@
 import { SettleBeforeDisconnect } from "../../connection";
-import assert from "node:assert";
 import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
 
@@ -17,6 +16,7 @@ import {
   Feed,
   NewReqId,
   Reader,
+  RefusalOf,
   SCHEMA_ID,
   Settled,
   Stages,
@@ -41,66 +41,47 @@ function Side({
 
 const ABSENT = null;
 
+async function Polled(reqId: number, read: FeedEnvironment): Promise<void> {
+  await Promise.race([
+    Step(reqId, read),
+    new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
+  ]);
+}
+
 describe("a change feed's refusals", () => {
   it("refuses a stage that needs an order, naming the stage and the position", async () => {
     const { read } = Reader([{}]);
-    await Feed(async (reqId) => {
-      await Step(reqId, read, QueryStage("orderBy", { index: "at" })).then(
-        () => expect.fail("a feed has no total order to sort by"),
-        (err: unknown) => {
-          assert(err instanceof Error, "the feed rejects with an Error");
-          expect(err.message).to.contain("'orderBy'");
-          expect(err.message).to.contain("'changes'");
-        },
-      );
-    });
+    const message = await RefusalOf(
+      read,
+      QueryStage("orderBy", { index: "at" }),
+    );
+    expect(message).to.contain("'orderBy'");
+    expect(message).to.contain("'changes'");
   });
 
   it("refuses a stage that needs a finite relation, for the reason it names", async () => {
     const { read } = Reader([{}]);
-    await Feed(async (reqId) => {
-      await Step(reqId, read, QueryStage("count", {})).then(
-        () => expect.fail("a feed is not finite"),
-        (err: unknown) => {
-          assert(err instanceof Error, "the feed rejects with an Error");
-          expect(err.message).to.contain("'count'");
-          expect(err.message).to.contain("total order or a finite relation");
-        },
-      );
-    });
+    const message = await RefusalOf(read, QueryStage("count", {}));
+    expect(message).to.contain("'count'");
+    expect(message).to.contain("total order or a finite relation");
   });
 
   it("refuses a terminal write before a feed, which is legal one level out", async () => {
     const { read } = Reader([{}]);
-    await Feed(async (reqId) => {
-      await Step(reqId, read, QueryStage("insert", undefined, {})).then(
-        () => expect.fail("a feed writes nothing"),
-        (err: unknown) => {
-          assert(err instanceof Error, "the feed rejects with an Error");
-          expect(err.message).to.contain("'insert'");
-          expect(err.message).to.contain("'changes'");
-        },
-      );
-    });
+    const message = await RefusalOf(read, QueryStage("insert", undefined, {}));
+    expect(message).to.contain("'insert'");
+    expect(message).to.contain("'changes'");
   });
 
   it("names the first unsupported stage rather than the last", async () => {
     const { read } = Reader([{}]);
-    await Feed(async (reqId) => {
-      await Step(
-        reqId,
-        read,
-        QueryStage("orderBy", { index: "at" }),
-        QueryStage("slice", undefined, 0),
-      ).then(
-        () => expect.fail("neither stage is supported"),
-        (err: unknown) => {
-          assert(err instanceof Error, "the feed rejects with an Error");
-          expect(err.message).to.contain("'orderBy'");
-          expect(err.message).to.not.contain("'slice'");
-        },
-      );
-    });
+    const message = await RefusalOf(
+      read,
+      QueryStage("orderBy", { index: "at" }),
+      QueryStage("slice", undefined, 0),
+    );
+    expect(message).to.contain("'orderBy'");
+    expect(message).to.not.contain("'slice'");
   });
 });
 
@@ -111,10 +92,7 @@ describe("a change feed's watermark", () => {
       { scanned_to: null, events: [] },
     ]);
     await Feed(async (reqId) => {
-      await Promise.race([
-        Step(reqId, read),
-        new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
-      ]);
+      await Polled(reqId, read);
       expect(asked[1].params).to.deep.equal([
         SCHEMA_ID,
         TABLE_ID,
@@ -128,10 +106,7 @@ describe("a change feed's watermark", () => {
   it("opens above the reaper's high-water too, which an emptied log does not carry", async () => {
     const { read, asked } = Reader([{ high_water: "42" }]);
     await Feed(async (reqId) => {
-      await Promise.race([
-        Step(reqId, read),
-        new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
-      ]);
+      await Polled(reqId, read);
       expect(asked[1].params[3]).to.equal("42");
     });
   });
@@ -148,12 +123,9 @@ describe("a change feed's watermark", () => {
     ]);
     await Feed(async (reqId) => {
       await Step(reqId, read);
-      await Promise.race([
-        WithOptions({ changePollIntervalMs: QUICK_POLL_MS }, () =>
-          Step(reqId, read),
-        ),
-        new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
-      ]);
+      await WithOptions({ changePollIntervalMs: QUICK_POLL_MS }, () =>
+        Polled(reqId, read),
+      );
       expect(asked[1].params[4]).to.equal(Settled(7));
       expect(asked[2].params[4]).to.equal(Settled(9));
     });
@@ -170,12 +142,9 @@ describe("a change feed's watermark", () => {
     ]);
     await Feed(async (reqId) => {
       await Step(reqId, read);
-      await Promise.race([
-        WithOptions({ changePollIntervalMs: QUICK_POLL_MS }, () =>
-          Step(reqId, read),
-        ),
-        new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
-      ]);
+      await WithOptions({ changePollIntervalMs: QUICK_POLL_MS }, () =>
+        Polled(reqId, read),
+      );
       expect(asked[2].params[3]).to.equal("17");
     });
   });
@@ -183,10 +152,7 @@ describe("a change feed's watermark", () => {
   it("scopes the read to the instance the query named", async () => {
     const { read, asked } = Reader([{ scanned_to: "0" }, { events: [] }]);
     await Feed(async (reqId) => {
-      await Promise.race([
-        Step(reqId, read),
-        new Promise((resolve) => setTimeout(resolve, SETTLE_MS)),
-      ]);
+      await Polled(reqId, read);
       expect(asked[1].sql).to.contain(`"instance" = $3`);
       expect(asked[1].params).to.have.lengthOf(5);
     });
@@ -396,17 +362,10 @@ describe("a change feed that cannot reach the database", () => {
 describe("the three ways a change feed ends", () => {
   it("rejects when the watermark has fallen below what the reaper deleted", async () => {
     const { read } = Reader([{ scanned_to: "5" }, { high_water: "9" }]);
-    await Feed(async (reqId) => {
-      await Step(reqId, read).then(
-        () => expect.fail("a lapsed feed must not continue"),
-        (err: unknown) => {
-          assert(err instanceof Error, "the feed rejects with an Error");
-          expect(err.message).to.contain("changeRetentionMs");
-          expect(err.message).to.contain("events 6 through 9");
-          expect(err.message).to.contain(`${SCHEMA_ID}.${TABLE_ID}`);
-        },
-      );
-    });
+    const message = await RefusalOf(read);
+    expect(message).to.contain("changeRetentionMs");
+    expect(message).to.contain("events 6 through 9");
+    expect(message).to.contain(`${SCHEMA_ID}.${TABLE_ID}`);
   });
 
   it("does not reject on a high-water it is still above", async () => {
@@ -427,16 +386,9 @@ describe("the three ways a change feed ends", () => {
       { epoch: EPOCH, scanned_to: "5" },
       { epoch: LATER_EPOCH },
     ]);
-    await Feed(async (reqId) => {
-      await Step(reqId, read).then(
-        () => expect.fail("a restarted server must not be read through"),
-        (err: unknown) => {
-          assert(err instanceof Error, "the feed rejects with an Error");
-          expect(err.message).to.contain("restarted");
-          expect(err.message).to.contain(`${SCHEMA_ID}.${TABLE_ID}`);
-        },
-      );
-    });
+    const message = await RefusalOf(read);
+    expect(message).to.contain("restarted");
+    expect(message).to.contain(`${SCHEMA_ID}.${TABLE_ID}`);
   });
 
   it("answers an empty batch rather than rejecting when it was closed", async () => {

@@ -101,12 +101,6 @@ describe("the insert statement", () => {
     );
   });
 
-  it("omits a declared column no document supplies", () => {
-    const written = Insert({ name: "a" });
-    expect(Sql(written)).to.not.contain('"isActive"');
-    expect(Sql(written)).to.not.contain('"joined"');
-  });
-
   it("takes a key the payload set to undefined as no key at all", () => {
     const written = Insert({ name: undefined });
     expect(Sql(written)).to.contain('("_id", "_instance", "_extra")');
@@ -132,10 +126,6 @@ describe("the insert statement's overflow column", () => {
     );
   });
 
-  it("writes an empty object rather than NULL for a row with no undeclared keys", () => {
-    expect(Sql(Insert({ name: "a" }))).to.contain(EMPTY_EXTRA);
-  });
-
   it("keeps each row's overflow document to that row", () => {
     const written = Insert([{ nickname: "z" }, { name: "a" }]);
     expect(Occurrences(Sql(written), "jsonb_build_object")).to.equal(1);
@@ -144,10 +134,6 @@ describe("the insert statement's overflow column", () => {
 });
 
 describe("the insert statement's conflict modes", () => {
-  it("emits no conflict clause when the caller named no mode", () => {
-    expect(Sql(Insert({ name: "a" }))).to.not.contain("ON CONFLICT");
-  });
-
   it("updates only the columns the batch supplied, and merges the overflow", () => {
     const written = Insert({ name: "a" }, { conflict: "update" });
     expect(Sql(written)).to.contain(

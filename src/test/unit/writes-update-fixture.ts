@@ -1,6 +1,7 @@
 import {
   CallerRoot,
   EVERY_ROW_CONDITIONS,
+  SELECTED_ROW_CONDITIONS,
   TABLE,
   UnchangedRows,
   Write,
@@ -33,6 +34,24 @@ export function Changes(assignments: string): string {
   return (
     `${UPDATE} ${assignments} WHERE ${EVERY_ROW_CONDITIONS}` +
     ` AND ${UnchangedRows(assignments)}`
+  );
+}
+
+/**
+ * The whole statement an `update` or `replace` compiles to, given its `SET` list.
+ *
+ * The key a payload asserts is a parameter rather than something a spec appends, because the
+ * conjunct that keeps unchanged rows out of the count comes after it.
+ */
+export function Updates(
+  assignments: string,
+  asserted?: string,
+  selected = SELECTED_ROW_CONDITIONS,
+): string {
+  const narrowed = asserted ? ` AND ${asserted}` : "";
+  return (
+    `${UPDATE} ${assignments} WHERE ${selected}` +
+    `${narrowed} AND ${UnchangedRows(assignments)}`
   );
 }
 

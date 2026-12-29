@@ -38,7 +38,7 @@ const INDEXES = new Map<string, string[]>([["byCar", ["car", "price"]]]);
 
 type InstanceId = string | typeof CROSS_INSTANCE | undefined;
 
-function StubOrigin(schemaId: string, tableId: string): TableOrigin {
+export function StubOrigin(schemaId: string, tableId: string): TableOrigin {
   return {
     schemaId,
     tableId,

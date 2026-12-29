@@ -1,10 +1,5 @@
 import { expect } from "chai";
 import assert from "node:assert";
-import { Query } from "@antelopejs/interface-database";
-import {
-  QueryStage,
-  type StagedObject,
-} from "@antelopejs/interface-database/common";
 
 import type { Compiled } from "../../implementations/database/sql";
 
@@ -14,6 +9,7 @@ import { FENCE_OFFSET, Render } from "../../implementations/database/render";
 import {
   type Applied,
   ApplySubqueries,
+  DeleteBehind,
   ReadParamLedger,
   Root,
   Write,
@@ -33,8 +29,6 @@ const SINGLE_TERM = 1;
 const ONLY_TERM = 0;
 
 const WRAPPED_ALIAS = "t1";
-
-const DELETE_STAGE = "delete";
 
 const NO_ORIGIN = "A row-mode relation must carry the origin of its table";
 
@@ -60,19 +54,6 @@ function SelectedValue(applied: Applied): string {
   const projection = applied.relation.projection;
   assert(projection, "a group projects the value its mapper answered");
   return projection.sql;
-}
-
-/**
- * A `delete` behind a group, recorded the way the contract records one.
- *
- * A group yields a stream the contract gives no `delete` to, so the stage is appended rather than
- * chained — the refusal under test is the compiler's rather than the type system's.
- */
-function Deleting(): StagedObject {
-  return new Query<number>(
-    QueryStage(DELETE_STAGE),
-    Root().group("age", (_stream, group) => group),
-  );
 }
 
 describe("the group stage", () => {
@@ -198,7 +179,9 @@ describe("what a group wraps", () => {
   });
 
   it("refuses a write after it, the relation no longer knowing a table", () => {
-    expect(() => Write(Deleting())).to.throw(NO_ORIGIN);
+    expect(() =>
+      Write(DeleteBehind(Root().group("age", (_stream, group) => group))),
+    ).to.throw(NO_ORIGIN);
   });
 });
 
