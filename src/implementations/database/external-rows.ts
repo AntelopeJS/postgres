@@ -11,7 +11,7 @@ import {
 import { type CatalogColumn, ReadColumns } from "./external-catalog";
 import { EstimateOf, RelationName } from "./external-discovery";
 import { WithMeasures } from "./external-measures";
-import { NamedRow } from "./external-profile";
+import { NamedRow, RequestedColumns } from "./external-profile";
 import { SourceFor, SOURCE_ALIAS } from "./external-sample";
 import { QuoteIdentifier } from "./sql";
 
@@ -39,25 +39,6 @@ function CheckedLimit(limit: number): number {
     );
   }
   return limit;
-}
-
-function Chosen(
-  columns: CatalogColumn[],
-  request: SampleRequest,
-): SampledColumn[] {
-  const unknown = (request.columns ?? []).filter(
-    (name) => !columns.some((column) => column.name === name),
-  );
-  if (unknown.length > 0) {
-    throw new Error(
-      `Relation '${request.relation}' has no column ${unknown.join(", ")}`,
-    );
-  }
-  return columns
-    .filter(
-      (column) => !request.columns || request.columns.includes(column.name),
-    )
-    .map(SampledColumnOf);
 }
 
 function Expression(column: SampledColumn, index: number): string {
@@ -105,7 +86,9 @@ export async function SampleRelationRows(
 ): Promise<RowSample> {
   const limit = CheckedLimit(request.limit);
   const row = await NamedRow(request.relation);
-  const columns = Chosen(await ReadColumns(row.oid), request);
+  const columns = RequestedColumns(await ReadColumns(row.oid), request).map(
+    SampledColumnOf,
+  );
   const { estimatedRows } = await EstimateOf(row);
   const source = SourceFor(row, estimatedRows);
   const select = columns.map(Expression).join(", ");

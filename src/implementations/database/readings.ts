@@ -48,17 +48,10 @@ export function AsFloat(sql: string): Compiled {
   return { sql: `((${sql})${FLOAT_CAST})`, type: FLOAT };
 }
 
-type Rendering = (sql: string) => string;
-
 /** The zone every fragment names when the caller named none, so none reads the session's. */
 export const UTC_ZONE = QuoteLiteral("UTC");
 
 const ISO_8601_UTC = QuoteLiteral('YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
-
-const RENDERING: Partial<Record<SqlType["kind"], Rendering>> = {
-  timestamp: (sql) =>
-    `(to_char(${sql} AT TIME ZONE ${UTC_ZONE}, ${ISO_8601_UTC}))`,
-};
 
 /**
  * Reads a value as text, using JavaScript's own spelling for every scalar kind.
@@ -78,11 +71,13 @@ const RENDERING: Partial<Record<SqlType["kind"], Rendering>> = {
  * the divergence.
  */
 export function Text(value: Compiled): Compiled {
-  const rendering = RENDERING[value.type.kind];
-  if (!rendering) {
-    return Cast(value, TEXT);
+  if (value.type.kind === "timestamp") {
+    return {
+      sql: `(to_char(${value.sql} AT TIME ZONE ${UTC_ZONE}, ${ISO_8601_UTC}))`,
+      type: TEXT,
+    };
   }
-  return { sql: rendering(value.sql), type: TEXT };
+  return Cast(value, TEXT);
 }
 
 /**
@@ -273,9 +268,8 @@ const STORED_READINGS: Record<ScalarType["kind"], Reading> = {
  * total over the scalar kinds so a kind added later cannot fall through to the cast unnoticed.
  *
  * Either side being jsonb takes {@link Cast} instead, where it is total: a jsonb *target* because
- * both sides are then jsonb, and a jsonb *source* because the projection out of jsonb is guarded.
- * The source half is what the four readings each did on their own before {@link Predicate} became
- * total over jsonb, and it is stated here because only one of them would have stopped. Truthiness
+ * both sides are then jsonb, and a jsonb *source* because {@link Numeric}, {@link Text} and
+ * {@link Moment} fall back to {@link Cast} while {@link Predicate} reads truthiness. Truthiness
  * is the reading a *condition* wants and not the reading a *key* wants: `getAll(null, "isActive")`
  * addresses no row under the projection, which is the honest answer to a key that cannot be
  * matched, where truthiness would hand back every row holding `false`.
@@ -287,17 +281,15 @@ export function StoredAs(value: Compiled, target: SqlType): Compiled {
   return STORED_READINGS[target.kind](value);
 }
 
-type Written = (value: Compiled, subject: string) => Compiled;
+const BOOLEAN_ONLY =
+  `takes a ${PhysicalType(BOOL)} or a json ${PhysicalType(BOOL)}` +
+  ` for a ${PhysicalType(BOOL)} column`;
 
 /**
  * Reads a caller-supplied value against a `boolean` column, which only a boolean is.
  * The one reading narrower than {@link StoredAs}'s, since {@link Predicate} is total and so silent.
  */
-const BOOLEAN_ONLY =
-  `takes a ${PhysicalType(BOOL)} or a json ${PhysicalType(BOOL)}` +
-  ` for a ${PhysicalType(BOOL)} column`;
-
-const StoredBoolean: Written = (value, subject) => {
+function StoredBoolean(value: Compiled, subject: string): Compiled {
   if (value.type.kind === "bool") {
     return value;
   }
@@ -307,11 +299,7 @@ const StoredBoolean: Written = (value, subject) => {
   throw new Error(
     `${subject} ${BOOLEAN_ONLY}, received ${PhysicalType(value.type)}`,
   );
-};
-
-const WRITTEN_READINGS: Partial<Record<SqlType["kind"], Written>> = {
-  bool: StoredBoolean,
-};
+}
 
 /**
  * Reads a value being written into a column as that column's type.
@@ -332,11 +320,10 @@ export function WrittenAs(
   target: SqlType,
   subject: string,
 ): Compiled {
-  const narrowed = WRITTEN_READINGS[target.kind];
-  if (!narrowed) {
-    return StoredAs(value, target);
+  if (target.kind === "bool") {
+    return StoredBoolean(value, subject);
   }
-  return narrowed(value, subject);
+  return StoredAs(value, target);
 }
 
 /**

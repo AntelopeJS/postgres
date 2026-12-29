@@ -3,7 +3,7 @@ import { QualifiedName } from "./identifier";
 import type { ExternalRelation } from "./fields";
 
 /** What went wrong with a write, in terms a caller can act on without reading SQLSTATE codes. */
-export type ExternalWriteErrorKind =
+type ExternalWriteErrorKind =
   | "invalid"
   | "missing"
   | "duplicate"
@@ -50,7 +50,6 @@ interface DatabaseError {
   code?: string;
   column?: string;
   constraint?: string;
-  table?: string;
   detail?: string;
   message: string;
 }
@@ -69,13 +68,9 @@ export function IsDatabaseError(value: unknown): value is DatabaseError {
   return (
     IsDocument(value) &&
     IsString(value.message) &&
-    [
-      value.code,
-      value.column,
-      value.constraint,
-      value.table,
-      value.detail,
-    ].every(IsOptionalText)
+    [value.code, value.column, value.constraint, value.detail].every(
+      IsOptionalText,
+    )
   );
 }
 

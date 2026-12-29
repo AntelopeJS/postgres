@@ -176,10 +176,7 @@ function BaseSql(column: ProfiledColumn, source: Source): string {
     FROM ${source.from}`;
 }
 
-function RangeValue(
-  column: ProfiledColumn,
-  row: BaseRow,
-): ValueRange | undefined {
+function RangeValue(row: BaseRow): ValueRange | undefined {
   if (row.min === null || row.max === null) {
     return undefined;
   }
@@ -217,9 +214,7 @@ async function MeasureBase(
   const row = ValueOf(measured)?.[0];
   if (RangeReading(column)) {
     base.range =
-      measured.status === "ok"
-        ? Present(row && RangeValue(column, row))
-        : measured;
+      measured.status === "ok" ? Present(row && RangeValue(row)) : measured;
   }
   if (TEXT_FAMILIES.includes(column.family)) {
     base.length =

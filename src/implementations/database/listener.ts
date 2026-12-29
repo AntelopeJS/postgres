@@ -13,7 +13,7 @@ import { RegisterBeforeDisconnect } from "../../connection";
  * gone and there is no way to ask for them, so a feed must re-read from its watermark rather than
  * wait for a wakeup that will never come — which the watermark makes both safe and idempotent.
  */
-export type ChangeSubscriber = (target?: string) => void;
+type ChangeSubscriber = (target?: string) => void;
 
 const NOTIFICATION = "notification";
 const ERROR = "error";
@@ -50,11 +50,6 @@ function Announce(target?: string) {
   }
 }
 
-/** Tells every feed to re-read: anything raised while the connection was down is gone. */
-function CaughtUp() {
-  Announce();
-}
-
 function End(ended: Client): Promise<void> {
   return ended.end().catch(() => undefined);
 }
@@ -66,10 +61,15 @@ function Reconnect() {
   }
   retry = setTimeout(() => {
     retry = undefined;
-    listening = Establish().then(CaughtUp, () => {
-      backoffMs = Math.min(backoffMs * BACKOFF_FACTOR, LARGEST_BACKOFF_MS);
-      Reconnect();
-    });
+    listening = Establish().then(
+      () => {
+        Announce();
+      },
+      () => {
+        backoffMs = Math.min(backoffMs * BACKOFF_FACTOR, LARGEST_BACKOFF_MS);
+        Reconnect();
+      },
+    );
   }, backoffMs);
   retry.unref();
 }

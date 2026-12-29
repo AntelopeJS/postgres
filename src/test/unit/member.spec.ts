@@ -65,7 +65,6 @@ const STAMP: ColumnDescriptor = {
   native: "text",
   castType: "text",
   value: (column) => column,
-  notNull: false,
   hasDefault: false,
   generated: true,
   foldsText: false,

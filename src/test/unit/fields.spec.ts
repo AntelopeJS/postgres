@@ -55,7 +55,6 @@ describe("ParseFieldType", () => {
     } satisfies Extract<FieldType, { is: unknown }>;
     const parsed = ParseFieldType(codec, "t.status");
     expect(parsed.type).to.equal(OPAQUE);
-    expect(parsed.codec).to.equal(codec);
   });
 
   it("rejects an unknown token, naming the field", () => {

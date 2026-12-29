@@ -23,15 +23,13 @@ import { IsObject, IsString } from "./guards";
 
 type IoTsCodec = Exclude<FieldType, StringFieldType>;
 
-export interface ParsedField {
+interface ParsedField {
   type: SqlType;
-  codec?: IoTsCodec;
 }
 
 export interface FieldSpec {
   column: string;
   type: SqlType;
-  codec?: IoTsCodec;
   /** How the column is read, present only on a field of an external relation. */
   native?: ColumnDescriptor;
 }
@@ -176,7 +174,7 @@ export function ParseFieldType(field: FieldType, path: string): ParsedField {
     throw UnsupportedFieldType(String(field), path);
   }
   if (IsCodec(field)) {
-    return { type: OPAQUE, codec: field };
+    return { type: OPAQUE };
   }
   return {
     type: JsonOf(ParseKeyTypes(field, path)),
@@ -197,7 +195,7 @@ export function ParseFieldType(field: FieldType, path: string): ParsedField {
  */
 function AssertKeyRestated(declared: FieldType, path: string): void {
   const parsed = ParseFieldType(declared, `${path}.${ID_COLUMN}`);
-  if (parsed.type.kind !== TEXT.kind || parsed.codec) {
+  if (parsed.type.kind !== TEXT.kind) {
     throw new Error(
       `Field '${ID_COLUMN}' on '${path}' restates the adapter's key column and must be declared 'string'`,
     );
@@ -226,7 +224,7 @@ export function ParseTable(table: TableDefinition, path: string): TableModel {
     }
     owners.set(column, name);
     const parsed = ParseFieldType(declared, `${path}.${name}`);
-    fields[name] = { column, type: parsed.type, codec: parsed.codec };
+    fields[name] = { column, type: parsed.type };
   }
   return { fields };
 }

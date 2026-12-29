@@ -199,7 +199,6 @@ export interface ColumnDescriptor {
   foldsText: boolean;
   value: ValueExpression;
   lossy?: string;
-  notNull: boolean;
   hasDefault: boolean;
   generated: boolean;
   identity: string;
@@ -308,7 +307,6 @@ export function Describe(
     foldsText: column.foldsText,
     value: reading.value,
     lossy: reading.lossy,
-    notNull: column.notNull,
     hasDefault: column.hasDefault,
     generated: column.generated,
     identity: column.identity,
@@ -346,7 +344,6 @@ export function DescribeKey(
     castType: column.castType,
     foldsText: column.foldsText,
     value: reading.value,
-    notNull: column.notNull,
     hasDefault: column.hasDefault,
     generated: column.generated,
     identity: column.identity,

@@ -146,21 +146,17 @@ function ScalarsOf(list: ListMember, type: SqlType): ScalarParam[] | undefined {
   return scalars.every((scalar) => scalar !== undefined) ? scalars : undefined;
 }
 
-/** Text compares by its characters, as jsonb compares it, whatever the collation of its column. */
-const COLLATION: Partial<Record<SqlType["kind"], string>> = {
-  text: ` COLLATE "default"`,
-};
-
 /**
  * `= ANY` is NULL for a NULL value, where containment answers false. The second condition restores
- * that answer without hiding the first from the planner, as a `COALESCE` would.
+ * that answer without hiding the first from the planner, as a `COALESCE` would. Text compares by
+ * its characters, as jsonb compares it, whatever the collation of its column.
  */
 function AnyOf(
   value: Compiled,
   scalars: ScalarParam[],
   context: DecodingContext,
 ): string {
-  const collation = COLLATION[value.type.kind] ?? "";
+  const collation = value.type.kind === "text" ? ` COLLATE "default"` : "";
   const list = `${context.params.add(scalars)}::${PhysicalType(value.type)}[]${collation}`;
   return `(${value.sql} = ANY (${list}) AND ${value.sql} IS NOT NULL)`;
 }

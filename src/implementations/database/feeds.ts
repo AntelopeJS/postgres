@@ -182,11 +182,10 @@ export function IsRegisteredFeed(reqId: number): boolean {
 /** Records an ending and drops the oldest once the registry is over its bound. */
 function Forget(reqId: number) {
   retired.push(reqId);
-  while (retired.length > REMEMBERED_ENDINGS) {
-    const dropped = retired.shift();
-    if (dropped === undefined) {
-      break;
-    }
+  for (const dropped of retired.splice(
+    0,
+    retired.length - REMEMBERED_ENDINGS,
+  )) {
     feeds.delete(dropped);
   }
 }

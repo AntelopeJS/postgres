@@ -6,9 +6,11 @@ import {
 } from "./sql";
 import {
   ArrayOf,
+  type ArrayType,
   IsJsonBacked,
   IsOpaque,
   JsonOf,
+  type JsonType,
   OPAQUE,
   PhysicalType,
   KeyTypesOf,
@@ -138,16 +140,15 @@ export function Cast(value: Compiled, target: SqlType): Compiled {
   return { sql: `((${value.sql})::${PhysicalType(target)})`, type: target };
 }
 
+type ScalarType = Exclude<SqlType, ArrayType | JsonType>;
+
 /** The json type a logged or a nested value must have to be read as a scalar kind. */
-export const JSON_TYPEOF: Partial<Record<SqlType["kind"], string>> = {
+export const JSON_TYPEOF: Record<ScalarType["kind"], string> &
+  Partial<Record<SqlType["kind"], string>> = {
   float: "number",
   bool: "boolean",
   text: "string",
   timestamp: "string",
-};
-
-const PARSED_KINDS: Partial<Record<SqlType["kind"], true>> = {
-  timestamp: true,
 };
 
 /**
@@ -175,22 +176,19 @@ function Projection(value: Compiled, target: SqlType): string {
 
 function JsonGuards(
   value: Compiled,
-  target: SqlType,
+  target: ScalarType,
   expected: string,
 ): string {
   const guards = [`jsonb_typeof(${value.sql}) = '${expected}'`];
-  if (PARSED_KINDS[target.kind]) {
+  if (target.kind === "timestamp") {
     guards.push(ParsesAs(ProjectedText(value), target));
   }
   return guards.join(" AND ");
 }
 
-function FromJson(value: Compiled, target: SqlType): Compiled {
+function FromJson(value: Compiled, target: ScalarType): Compiled {
   const projection = Projection(value, target);
   const expected = JSON_TYPEOF[target.kind];
-  if (!expected) {
-    return { sql: projection, type: target };
-  }
   return {
     sql: `(CASE WHEN ${JsonGuards(value, target, expected)} THEN ${projection} END)`,
     type: target,

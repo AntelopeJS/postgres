@@ -55,7 +55,7 @@ import {
   EXISTING_EXTRA,
   MergeExtra,
   NULL_VALUE,
-  RefuseCrossInstance,
+  RequireInstance,
   type RowPicks,
   RowsOf,
   type TargetedRows,
@@ -439,7 +439,7 @@ export const UpdateWrite: WriteCompiler = (target, stage, context) => {
  * `CROSS_INSTANCE` by name, unlike `update`, which changes only the columns a caller wrote.
  */
 export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
-  RefuseCrossInstance(target, stage);
+  RequireInstance(target, stage);
   const rows = TargetRows(target, context);
   const document = ChangedDocument(stage);
   const split = ChangedPayload(document, target, context);

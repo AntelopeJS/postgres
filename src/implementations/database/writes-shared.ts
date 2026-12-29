@@ -250,8 +250,7 @@ export function InsertedDocuments(stage: QueryStage): DocumentView[] {
  * unnamed one would write rows the caller cannot see from the query that created them; `replace`
  * states every column of rows it did not name one by one, which the mongodb backend refuses
  * across instances for the same reason and which parity keeps refused here. The stages that change
- * named columns or remove rows the read already found are allowed under it and call neither this
- * nor {@link RefuseCrossInstance}.
+ * named columns or remove rows the read already found are allowed under it and do not call this.
  */
 export function RequireInstance(
   target: WriteTarget,
@@ -263,12 +262,4 @@ export function RequireInstance(
     `The '${stage.stage}' stage cannot write under CROSS_INSTANCE: name the instance the rows belong to, or omit the instance id for the default one`,
   );
   return scope;
-}
-
-/** Refuses a write that names every instance at once without needing the one it names. */
-export function RefuseCrossInstance(
-  target: WriteTarget,
-  stage: QueryStage,
-): void {
-  RequireInstance(target, stage);
 }
