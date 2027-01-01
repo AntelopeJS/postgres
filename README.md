@@ -109,7 +109,7 @@ This repository's [documentation index](./docs/README.md) lists the pages specif
 
 | Package                                  | Supported | Tested with |
 | ---------------------------------------- | --------- | ----------- |
-| `@antelopejs/interface-core`             | `~0.5.0`  | `0.5.7`     |
+| `@antelopejs/interface-core`             | `~0.5.0`  | `0.5.8`     |
 | `@antelopejs/interface-database`         | `~0.5.0`  | `0.5.0`     |
 | `@antelopejs/interface-database-catalog` | `~0.2.0`  | `0.2.0`     |
 
